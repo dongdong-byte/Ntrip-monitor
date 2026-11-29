@@ -37,19 +37,62 @@ class BuildReportTests(unittest.TestCase):
             "ANHN-RTCM32": MountResult("ANHN-RTCM32", "양호"),
             "GGEO-RTCM32": MountResult("GGEO-RTCM32", "무데이터", detail="HTTP 503 (기준국 데이터 없음)"),
             "MKPO-RTCM32": MountResult("MKPO-RTCM32", "미등록", detail="HTTP 404"),
+            "A-RTCM32": MountResult("A-RTCM32", "오류", detail="연결 실패"),
         }, excel_path="x.xlsx")
         subject, body = build_report([o], "2026-11-25 17:00")
-        self.assertEqual(subject, "[NTRIP 생존현황] 2026-11-25 17:00 — 양호 1/3")
-        self.assertIn("마운트 3개 중 양호 1개 / 이상 2개 (무데이터 1, 오류 0, 미등록 1)", body)
-        self.assertIn("=== [gnssdata] 양호 1/3", body)
-        self.assertIn("  - GGEO-RTCM32  (HTTP 503 (기준국 데이터 없음))", body)
+        self.assertEqual(subject, "[NTRIP 생존현황] 2026-11-25 17:00 — 양호 1/4")
+        self.assertTrue(body.startswith("■ 요약:"))
+        self.assertIn("마운트 4개 중 양호 1개 / 이상 3개", body)
+        self.assertIn("=== [gnssdata] 기관별 점검 현황 ===", body)
+        self.assertIn("■ 소속미확인 (4개)", body)
+        for mount, result in o.results.items():
+            self.assertIn(f"  - {mount} · {result.status}", body)
         self.assertNotIn("확인 필요", body)
-        self.assertNotIn("ANHN-RTCM32", body)  # 양호 마운트는 나열하지 않음
 
     def test_all_alive(self):
         o = outcome(results={"ANHN-RTCM32": MountResult("ANHN-RTCM32", "양호")}, excel_path="x")
         _, body = build_report([o], "t")
-        self.assertIn("이상 마운트 없음", body)
+        self.assertIn("마운트 1개 중 양호 1개 / 이상 0개", body)
+
+    def test_no_data_only_does_not_report_all_alive(self):
+        o = outcome(results=res(**{"GGEO-RTCM32": "무데이터"}))
+        _, body = build_report([o], "t")
+        self.assertIn("마운트 1개 중 양호 0개 / 이상 1개", body)
+
+    def test_agency_notice_when_all_mounts_are_unhealthy(self):
+        statuses = {
+            "AA-RTCM30": "오류", "AA-RTCM32": "무데이터", "BB-RTCM32": "미등록",
+            "AA-BINEX": "무데이터", "CC-RTCM32": "양호", "DD-RTCM32": "오류",
+        }
+        o = outcome(
+            results=res(**statuses), available_mounts=list(statuses),
+            station_metadata={
+                "AA": {"agency": "서울시"}, "BB": {"agency": "서울시"},
+                "CC": {"agency": "다른 기관"},
+            },
+        )
+        subject, body = build_report([o], "t")
+        self.assertTrue(subject.startswith("[확인 필요]"))
+        top = body.split("=== [")[0]
+        self.assertIn(
+            "[gnssdata] 서울시 검사 대상 4개 모두 이상. 점검 바랍니다.", top,
+        )
+        self.assertEqual(top.count("점검 바랍니다."), 1)
+
+    def test_agency_notice_requires_every_mount_to_have_a_problem(self):
+        for statuses in (
+            {"AA-RTCM30": "오류", "AA-RTCM32": "오류", "BB-BINEX": "양호"},
+            {"AA-RTCM30": "오류", "AA-RTCM32": "오류"},
+        ):
+            with self.subTest(statuses=statuses):
+                o = outcome(
+                    results=res(**statuses),
+                    available_mounts=["AA-RTCM30", "AA-RTCM32", "BB-BINEX"],
+                    station_metadata={"AA": {"agency": "서울시"}, "BB": {"agency": "서울시"}},
+                )
+                subject, body = build_report([o], "t")
+                self.assertNotIn("확인 필요", subject)
+                self.assertNotIn("점검 바랍니다.", body)
 
     def test_notices_put_on_top_and_subject_flagged(self):
         outcomes = [
@@ -63,6 +106,7 @@ class BuildReportTests(unittest.TestCase):
         self.assertIn("[gnssdata] 엑셀 저장 실패 → 이번 결과는 첨부하지 않음", top)
         self.assertIn("[gnssdata] 보조 목록으로 검사함", top)
         self.assertIn("[seoul] 검사 불가: 검사할 마운트 목록을 확보하지 못함", top)
+        self.assertIn("=== [gnssdata] 기관별 점검 현황 ===", body)
         self.assertIn("=== [seoul] 검사 불가 ===", body)
         # 검사 결과는 엑셀 저장 실패와 무관하게 집계
         self.assertIn("캐스터 2개, 마운트 1개 중 양호 1개", body)
@@ -109,6 +153,44 @@ class SendTests(unittest.TestCase):
         names = [p.get_filename() for p in parsed.iter_attachments()]
         self.assertEqual(names, ["생존현황_gnssdata.xlsx"])  # 한글 파일명 보존
         self.assertIn("[확인 필요]", parsed["Subject"])
+        self.assertEqual(parsed.get_content_type(), "multipart/mixed")
+        self.assertEqual(parsed.get_payload(0).get_content_type(), "multipart/alternative")
+        self.assertIn("요약", parsed.get_body(preferencelist=("plain",)).get_content())
+        html = parsed.get_body(preferencelist=("html",)).get_content()
+        self.assertIn("<li>A-RTCM32 · 양호</li>", html)
+        self.assertNotIn("<table", html)
+
+    def test_mail_bodies_group_all_formats_by_agency_without_attachment(self):
+        ok, _, server = self.send([
+            outcome("caster<&>", results=res(**{
+                "OK-RTCM32": "양호", "OK-BINEX": "무데이터",
+                "ER-RTCM32": "오류", "YNJU_RTCM30": "미등록",
+            }), station_metadata={
+                "OK": {"agency": "기관 <A>"}, "ER": {"agency": "기관 B"},
+            }),
+            outcome("seoul", error="연결 실패 <timeout>"),
+        ])
+        self.assertTrue(ok)
+        msg = server.send_message.call_args.args[0]
+        self.assertEqual(msg.get_content_type(), "multipart/alternative")
+        self.assertEqual(list(msg.iter_attachments()), [])
+        html = msg.get_body(preferencelist=("html",)).get_content()
+        for value in (
+            "caster&lt;&amp;&gt;", "검사 불가", "연결 실패 &lt;timeout&gt;",
+        ):
+            self.assertIn(value, html)
+        self.assertRegex(html, r"기관 &lt;A&gt;</th><td[^>]*>2</td><td[^>]*>1</td><td[^>]*><strong>1</strong>")
+        self.assertIn("<h2>caster&lt;&amp;&gt; 기관별 점검 현황</h2><table", html)
+        self.assertRegex(html, r"기관 B</th><td[^>]*>1</td><td[^>]*>0</td><td[^>]*><strong>1</strong>")
+        self.assertIn("</table><h3>소속미확인 (1개)</h3><ul><li>YNJU_RTCM30 · 미등록</li></ul>", html)
+        self.assertNotIn("소속미확인</th>", html)
+        plain = msg.get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("기관 <A> · 검사 2개 / 양호 1개 / 이상 1개", plain)
+        self.assertIn("■ 소속미확인 (1개)\n  - YNJU_RTCM30 · 미등록", plain)
+        for mount in ("OK-RTCM32", "OK-BINEX", "ER-RTCM32"):
+            self.assertNotIn(mount, html)
+            self.assertNotIn(mount, plain)
+        self.assertNotIn("<timeout>", html)
 
     def test_auth_failure_returns_false(self):
         ok, _, _ = self.send(
@@ -141,6 +223,9 @@ class SendTests(unittest.TestCase):
         msg = server.send_message.call_args.args[0]
         self.assertEqual(len(list(msg.iter_attachments())), 1)
         self.assertIn("첨부 실패", msg.get_body(preferencelist=("plain",)).get_content())
+        html = msg.get_body(preferencelist=("html",)).get_content()
+        self.assertIn("첨부 실패", html)
+        self.assertIn("기관별 점검 현황", html)
 
     def test_partial_recipient_refusal_returns_failure(self):
         ok, _, server = self.send(

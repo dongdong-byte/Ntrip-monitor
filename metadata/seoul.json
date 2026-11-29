@@ -1,0 +1,26 @@
+{
+  "DBON": {
+    "station_name": "도봉",
+    "agency": "도봉"
+  },
+  "GANS": {
+    "station_name": "강서",
+    "agency": "강서"
+  },
+  "GUMC": {
+    "station_name": "금천",
+    "agency": "금천"
+  },
+  "SONP": {
+    "station_name": "송파",
+    "agency": "송파"
+  },
+  "VRS": {
+    "station_name": "",
+    "agency": ""
+  },
+  "YONS": {
+    "station_name": "용산",
+    "agency": "용산"
+  }
+}

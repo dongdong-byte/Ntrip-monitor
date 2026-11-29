@@ -588,115 +588,115 @@
     "agency": "국토지리정보원"
   },
   "ANSG": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "안성",
+    "agency": "국토지리정보원"
   },
   "CHNY": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "청양",
+    "agency": "공간정보연구원"
   },
   "GANR": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "강릉",
+    "agency": "공간정보연구원"
   },
   "GEJE": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "거제",
+    "agency": "공간정보연구원"
   },
   "GGEO": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "가거도",
+    "agency": "국토지리정보원"
   },
   "GOJE": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "거제도",
+    "agency": "국토지리정보원"
   },
   "GUNW": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "군위",
+    "agency": "공간정보연구원"
   },
   "HPCN": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "합천",
+    "agency": "공간정보연구원"
   },
   "HSDO": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "흑산도",
+    "agency": "국토지리정보원"
   },
   "HWCH": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "화천",
+    "agency": "공간정보연구원"
   },
   "IMSL": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "임실",
+    "agency": "공간정보연구원"
   },
   "JINJ": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "진주",
+    "agency": "국토지리정보원"
   },
   "JJHG": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "제주한경",
+    "agency": "국토지리정보원"
   },
   "JNDO": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "진도",
+    "agency": "공간정보연구원"
   },
   "MJOO": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "무주",
+    "agency": "공간정보연구원"
   },
   "NAJU": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "나주",
+    "agency": "공간정보연구원"
   },
   "POCH": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "포천",
+    "agency": "공간정보연구원"
   },
   "SBAO": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "소백",
+    "agency": "한국천문연구원"
   },
   "SCHN": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "서천",
+    "agency": "공간정보연구원"
   },
   "SGUI": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "서귀포(공간정보연구원)",
+    "agency": "공간정보연구원"
   },
   "SGWI": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "서귀포(국토지리정보원)",
+    "agency": "국토지리정보원"
   },
   "TEAN": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "태안",
+    "agency": "공간정보연구원"
   },
   "ULSN": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "울산",
+    "agency": "공간정보연구원"
   },
   "WLJN": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "울진",
+    "agency": "공간정보연구원"
   },
   "YECH": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "예천",
+    "agency": "국토지리정보원"
   },
   "YEJU": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "여주",
+    "agency": "공간정보연구원"
   },
   "YNDK": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "영덕",
+    "agency": "공간정보연구원"
   },
   "YNIN": {
-    "station_name": "",
-    "agency": ""
+    "station_name": "용인",
+    "agency": "공간정보연구원"
   }
 }

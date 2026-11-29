@@ -7,7 +7,7 @@
   - 검사할 마운트에서 관측소 코드를 식별할 수 있는데 JSON에 없으면
     빈 항목 {"station_name": "", "agency": ""}을 추가한다.
   - 사람이 채운 값은 절대 덮어쓰지 않는다.
-  - 식별 규칙에 맞지 않는 이름(예: YNJU_RTCM30)은 임의로 잘라 추가하지 않는다.
+  - 캐스터의 식별 규칙에 맞지 않는 이름은 임의로 잘라 추가하지 않는다.
   - 다른 캐스터의 파일은 건드리지 않는다.
 
 파일 형식 (기존 station_metadata.json과 같음):
@@ -32,15 +32,18 @@ FIELDS = ("station_name", "agency")
 # 확인된 명명 규칙: <관측소코드>-<형식>  예) ANHN-RTCM32, GGEO-BINEX
 # 하이픈이 정확히 하나이고 양쪽이 영문·숫자인 경우만 코드로 인정한다.
 _MOUNT_RE = re.compile(r"^([A-Za-z0-9]{2,10})-([A-Za-z0-9.]+)$")
+_NMPNT_MOUNT_RE = re.compile(r"^([A-Za-z0-9]{2,10})_RTCM[0-9]+$", re.IGNORECASE)
 
 
 def metadata_path(metadata_dir, caster_name: str) -> Path:
     return Path(metadata_dir) / f"{caster_name}.json"
 
 
-def station_code(mount: str) -> Optional[str]:
+def station_code(mount: str, *, caster_name: str = "") -> Optional[str]:
     """명명 규칙으로 식별 가능한 관측소 코드. 불명확하면 None."""
     match = _MOUNT_RE.match(mount.strip())
+    if match is None and caster_name == "nmpnt":
+        match = _NMPNT_MOUNT_RE.match(mount.strip())
     return match.group(1).upper() if match else None
 
 
@@ -107,7 +110,7 @@ def add_missing(path, mounts: List[str]) -> List[str]:
         return []
 
     existing = {str(code).strip().upper() for code in raw}
-    codes = {station_code(m) for m in mounts}
+    codes = {station_code(m, caster_name=file_path.stem) for m in mounts}
     added = sorted(c for c in codes if c and c not in existing)
     if not added:
         return []

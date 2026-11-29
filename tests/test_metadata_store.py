@@ -18,6 +18,11 @@ class StationCodeTests(unittest.TestCase):
         for name in ("YNJU_RTCM30", "NOHYPHEN", "A-B-C", "-RTCM32", "ANHN-", ""):
             self.assertIsNone(metadata_store.station_code(name), name)
 
+    def test_nmpnt_recognizes_underscore_rtcm_names(self):
+        self.assertEqual(metadata_store.station_code("YNJU_RTCM30", caster_name="nmpnt"), "YNJU")
+        self.assertIsNone(metadata_store.station_code("YNJU_RTCM30", caster_name="gnssdata"))
+        self.assertIsNone(metadata_store.station_code("YNJU_TEST", caster_name="nmpnt"))
+
 
 class SyncTests(unittest.TestCase):
     def setUp(self):

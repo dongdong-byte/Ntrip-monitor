@@ -3,37 +3,37 @@
 발송 방식: config.ini [smtp] 계정으로 네이버웍스 SMTP(587, STARTTLS)에 로그인해 보낸다.
 
 메일 구성 원칙:
-  - 제목과 본문 첫 줄에 한 줄 요약 (수신자가 열자마자 상황 파악)
-  - 검사 불가·엑셀 저장 실패·보조 목록 사용은 맨 위 "확인 필요"에 모은다
-  - 그 아래 캐스터별로 이상 마운트 상세
+  - 제목과 본문 상단에 한 줄 요약 (수신자가 열자마자 상황 파악)
+  - 기관 전체 이상·검사 불가·엑셀 저장 실패·보조 목록 사용은 "확인 필요"에 모은다
+  - 본문은 기관별로 검사·양호·이상 건수를 보여준다
+  - 소속미확인 마운트는 기관 집계 아래에 이름과 점검 상태를 표시한다
   - 이번 결과 저장에 성공한 엑셀만 첨부한다 (저장 실패 시 과거 파일을 이번 결과처럼 첨부하지 않음)
   - 한글명·소속기관 미등록은 메일에 경고하지 않는다
 
 outcomes 항목은 liveness_main.CasterOutcome과 같은 속성을 가진다:
   name, results, check_time, mount_source, excel_path, error, excel_error
+  available_mounts, station_metadata
 """
 
 import logging
 import mimetypes
 import smtplib
 import ssl
+from collections import defaultdict
 from email.message import EmailMessage
+from html import escape
 from pathlib import Path
 from typing import List, Tuple
 
 from config_loader import SmtpConfig
-from liveness_checker import (
-    STATUS_ALIVE,
-    STATUS_ERROR,
-    STATUS_NO_DATA,
-    STATUS_NOT_FOUND,
-)
+from liveness_checker import STATUS_ALIVE
+from metadata_store import station_code
 
 logger = logging.getLogger("gnss_crawler")
 
-PROBLEM_STATUSES = (STATUS_NO_DATA, STATUS_ERROR, STATUS_NOT_FOUND)
 SUBJECT_PREFIX = "[NTRIP 생존현황]"
 CACHE_SOURCE_LABEL = "보조 목록"
+UNKNOWN_AGENCY = "소속미확인"
 XLSX_MIME = ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -54,7 +54,7 @@ class LivenessMailer:
             o.excel_path for o in outcomes
             if o.excel_path and not o.error and not o.excel_error
         ]
-        return self._send(subject, body, attachments)
+        return self._send(subject, body, attachments, html_body=build_html_report(outcomes, run_time))
 
     def send_test(self, run_time: str) -> bool:
         """SMTP 설정 확인용 짧은 메일. 검사·엑셀 없이 발송만 확인한다."""
@@ -68,11 +68,15 @@ class LivenessMailer:
         )
         return self._send(subject, body, [])
 
-    def _send(self, subject: str, body: str, attachments: List[str]) -> bool:
+    def _send(
+        self, subject: str, body: str, attachments: List[str], *, html_body: str = ""
+    ) -> bool:
         msg = EmailMessage()
         msg["From"] = self.smtp.user
         msg["To"] = ", ".join(self.smtp.mail_to)
         msg.set_content(body, charset="utf-8")
+        if html_body:
+            msg.add_alternative(html_body, subtype="html", charset="utf-8")
 
         failed_attachments = []
         attached_count = 0
@@ -88,6 +92,12 @@ class LivenessMailer:
             # multipart 전체를 재설정하면 성공한 첨부까지 사라진다.
             text_part = msg.get_body(preferencelist=("plain",))
             text_part.set_content(notice + "\n\n" + body, charset="utf-8")
+            if html_body:
+                html_part = msg.get_body(preferencelist=("html",))
+                html_part.set_content(
+                    f'<p style="color:#9a3412"><strong>{escape(notice)}</strong></p>{html_body}',
+                    subtype="html", charset="utf-8",
+                )
         msg["Subject"] = subject
 
         try:
@@ -148,12 +158,40 @@ class LivenessMailer:
 # ─────────────────────────────────────────────
 # 메일 내용 작성 (발송과 분리 → 단위 테스트 가능)
 # ─────────────────────────────────────────────
-def count_statuses(results: dict) -> dict:
-    counts = {s: 0 for s in (STATUS_ALIVE, *PROBLEM_STATUSES)}
-    for r in results.values():
-        if r.status in counts:
-            counts[r.status] += 1
-    return counts
+def _group_mounts_by_agency(mounts, outcome) -> dict:
+    grouped = defaultdict(list)
+    for mount in mounts:
+        code = station_code(mount, caster_name=outcome.name)
+        agency = outcome.station_metadata.get(code, {}).get("agency", "")
+        grouped[agency.strip() or UNKNOWN_AGENCY].append(mount)
+    return grouped
+
+
+def _agency_counts(results, grouped):
+    for agency, mounts in sorted(grouped.items()):
+        alive = sum(results[mount].status == STATUS_ALIVE for mount in mounts)
+        yield agency, len(mounts), alive, len(mounts) - alive
+
+
+def _unknown_mount_lines(results, mounts):
+    return [f"{mount} · {results[mount].status}" for mount in sorted(mounts)]
+
+
+def _agency_notices(o) -> List[str]:
+    """기관의 마운트를 모두 검사했고 전부 이상일 때 점검을 요청한다."""
+    mounts_by_agency = _group_mounts_by_agency(o.available_mounts, o)
+    mounts_by_agency.pop(UNKNOWN_AGENCY, None)
+
+    notices = []
+    for agency, mounts in sorted(mounts_by_agency.items()):
+        if all(
+            mount in o.results and o.results[mount].status != STATUS_ALIVE
+            for mount in mounts
+        ):
+            notices.append(
+                f"[{o.name}] {agency} 검사 대상 {len(mounts)}개 모두 이상. 점검 바랍니다."
+            )
+    return notices
 
 
 def collect_notices(outcomes: list) -> List[str]:
@@ -163,6 +201,7 @@ def collect_notices(outcomes: list) -> List[str]:
         if o.error:
             notices.append(f"[{o.name}] 검사 불가: {o.error}")
             continue
+        notices.extend(_agency_notices(o))
         if o.excel_error:
             notices.append(
                 f"[{o.name}] 엑셀 저장 실패 → 이번 결과는 첨부하지 않음 ({o.excel_error})"
@@ -178,21 +217,13 @@ def build_report(outcomes: list, run_time: str) -> Tuple[str, str]:
     """(제목, 본문)을 만든다."""
     checked = [o for o in outcomes if o.results and not o.error]
     total = sum(len(o.results) for o in checked)
-    counts = {s: 0 for s in (STATUS_ALIVE, *PROBLEM_STATUSES)}
-    for o in checked:
-        for status, n in count_statuses(o.results).items():
-            counts[status] += n
-    alive = counts[STATUS_ALIVE]
-    problem_total = total - alive
+    alive = sum(r.status == STATUS_ALIVE for o in checked for r in o.results.values())
     notices = collect_notices(outcomes)
 
     caster_label = f"캐스터 {len(outcomes)}개"
     if checked:
         one_liner = (
-            f"{caster_label}, 마운트 {total}개 중 양호 {alive}개 / 이상 {problem_total}개 "
-            f"(무데이터 {counts[STATUS_NO_DATA]}, "
-            f"오류 {counts[STATUS_ERROR]}, "
-            f"미등록 {counts[STATUS_NOT_FOUND]})"
+            f"{caster_label}, 마운트 {total}개 중 양호 {alive}개 / 이상 {total - alive}개"
         )
         subject = f"{SUBJECT_PREFIX} {run_time} — 양호 {alive}/{total}"
     else:
@@ -225,27 +256,68 @@ def _caster_section(o) -> List[str]:
     if o.error or not o.results:
         return [f"=== [{o.name}] 검사 불가 ===", f"  {o.error or '판별 결과 없음'}", ""]
 
-    counts = count_statuses(o.results)
-    total = len(o.results)
-    header = (
-        f"=== [{o.name}] 양호 {counts[STATUS_ALIVE]}/{total} "
-        f"(검사 {o.check_time}, 목록 출처: {o.mount_source or '-'}) ==="
-    )
-    lines = [header]
-
-    any_problem = False
-    for status in PROBLEM_STATUSES:
-        bad = sorted(m for m, r in o.results.items() if r.status == status)
-        if not bad:
-            continue
-        any_problem = True
-        lines.append(f"▶ {status} ({len(bad)}개)")
-        for mount in bad:
-            detail = o.results[mount].detail
-            lines.append(f"  - {mount}" + (f"  ({detail})" if detail else ""))
-
-    if not any_problem:
-        lines.append("  이상 마운트 없음. 전체 정상 수신 중입니다.")
-
+    grouped = _group_mounts_by_agency(o.results, o)
+    unknown = grouped.pop(UNKNOWN_AGENCY, [])
+    lines = [
+        f"=== [{o.name}] 기관별 점검 현황 ===",
+        *(f"  - {agency} · 검사 {total}개 / 양호 {alive}개 / 이상 {problems}개"
+          for agency, total, alive, problems in _agency_counts(o.results, grouped)),
+    ]
+    if unknown:
+        lines.extend(["", f"■ {UNKNOWN_AGENCY} ({len(unknown)}개)"])
+        lines.extend(f"  - {item}" for item in _unknown_mount_lines(o.results, unknown))
     lines.append("")
     return lines
+
+
+def build_html_report(outcomes: list, run_time: str) -> str:
+    """첨부를 열지 않아도 기관별 상태를 확인할 수 있는 본문."""
+    header_style = "padding:8px;text-align:left;background:#eaf0f6;color:#172b45"
+    cell_style = "padding:8px;border-bottom:1px solid #dce3eb"
+    header_cells = "".join(
+        f'<th scope="col" style="{header_style}">{heading}</th>'
+        for heading in ("기관", "검사", "양호", "이상")
+    )
+    sections = []
+
+    for outcome in outcomes:
+        sections.append(f"<h2>{escape(outcome.name)} 기관별 점검 현황</h2>")
+
+        if outcome.error or not outcome.results:
+            reason = escape(outcome.error or "판별 결과 없음")
+            sections.append(f"<p>검사 불가 · {reason}</p>")
+            continue
+
+        grouped = _group_mounts_by_agency(outcome.results, outcome)
+        unknown = grouped.pop(UNKNOWN_AGENCY, [])
+        if grouped:
+            sections.append(
+                '<table style="border-collapse:collapse;width:100%;max-width:720px;font-size:14px">'
+                f"<thead><tr>{header_cells}</tr></thead><tbody>"
+            )
+            for agency, total, alive, problems in _agency_counts(outcome.results, grouped):
+                color = "#9a3412" if problems else "#166534"
+                sections.append(
+                    f'<tr><th scope="row" style="{cell_style};text-align:left">{escape(agency)}</th>'
+                    f'<td style="{cell_style}">{total}</td><td style="{cell_style}">{alive}</td>'
+                    f'<td style="{cell_style};color:{color}"><strong>{problems}</strong></td></tr>'
+                )
+            sections.append("</tbody></table>")
+        if unknown:
+            items = "".join(
+                f"<li>{escape(item)}</li>" for item in _unknown_mount_lines(outcome.results, unknown)
+            )
+            sections.append(f"<h3>{UNKNOWN_AGENCY} ({len(unknown)}개)</h3><ul>{items}</ul>")
+
+    notices = collect_notices(outcomes)
+    notice_section = ""
+    if notices:
+        items = "".join(f"<li>{escape(notice)}</li>" for notice in notices)
+        notice_section = f'<h2 style="color:#9a3412">확인 필요</h2><ul>{items}</ul>'
+
+    return (
+        '<div lang="ko" style="font-family:Arial,sans-serif;color:#172b45;line-height:1.5">'
+        '<h1 style="font-size:22px;margin:0">NTRIP 스트림 점검 결과</h1>'
+        f"<p>실행 시각 {escape(run_time)}</p>"
+        f"{notice_section}{''.join(sections)}</div>"
+    )

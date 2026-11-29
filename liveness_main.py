@@ -148,6 +148,8 @@ class CasterOutcome:
     excel_path: Optional[str] = None   # 이번 결과 저장에 성공한 파일만
     error: str = ""                    # 검사 불가 사유
     excel_error: str = ""              # 엑셀 저장 실패 사유
+    available_mounts: List[str] = field(default_factory=list)  # 필터 적용 전 목록
+    station_metadata: Dict[str, dict] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -190,6 +192,7 @@ def build_writer(caster_name: str, station_metadata: dict) -> LivenessExcelWrite
         LIVENESS_CONFIG["OUTPUT_DIR"],
         LIVENESS_CONFIG["OUTPUT_FILE_TEMPLATE"].format(caster=caster_name),
         station_metadata=station_metadata,
+        caster_name=caster_name,
     )
 
 
@@ -357,7 +360,8 @@ def run_caster(caster: CasterConfig, options: Options) -> CasterOutcome:
         outcome.error = "검사할 마운트 목록을 확보하지 못함 (Sourcetable·보조 목록 모두 실패)"
         return outcome
 
-    station_metadata = sync_station_metadata(caster.name, mounts)
+    outcome.available_mounts = mounts
+    outcome.station_metadata = sync_station_metadata(caster.name, mounts)
 
     mounts = filter_mounts(mounts, options.filters or None)
     if not mounts:
@@ -375,7 +379,7 @@ def run_caster(caster: CasterConfig, options: Options) -> CasterOutcome:
 
     # 엑셀 저장이 실패해도 검사 결과는 outcome에 남는다.
     try:
-        writer = build_writer(caster.name, station_metadata)
+        writer = build_writer(caster.name, outcome.station_metadata)
         writer.write(results, outcome.check_time)
         outcome.excel_path = writer.output_path
     except Exception as exc:  # noqa: BLE001 — 어떤 저장 실패든 결과는 보존한다
@@ -395,7 +399,8 @@ def run_all(casters: List[CasterConfig], options: Options) -> List[CasterOutcome
         except Exception as exc:  # noqa: BLE001 — 캐스터 단위 장애 격리
             logger.exception(f"[{caster.name}] 검사 중 예외")
             outcome = CasterOutcome(
-                name=caster.name, error=f"검사 중 예외: {type(exc).__name__}: {exc}"
+                name=caster.name,
+                error=f"검사 중 예외: {type(exc).__name__}: {exc}",
             )
         outcomes.append(outcome)
 

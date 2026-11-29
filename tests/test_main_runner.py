@@ -134,12 +134,15 @@ class RunCasterTests(unittest.TestCase):
         self.checker.check_all.assert_not_called()
 
     def test_metadata_synced_with_full_list_before_filter(self):
-        with mock.patch.object(lm, "sync_station_metadata", return_value={}) as sync:
-            self.run_with_mounts(
+        metadata = {"M000": {"agency": "서울시"}}
+        with mock.patch.object(lm, "sync_station_metadata", return_value=metadata) as sync:
+            outcome = self.run_with_mounts(
                 ["M000-RTCM32", "XXXX-RTCM32"], options=lm.Options(filters=["M000"])
             )
         self.assertEqual(sync.call_args.args[1], ["M000-RTCM32", "XXXX-RTCM32"])
         self.assertEqual(self.checker.check_all.call_args.args[0], ["M000-RTCM32"])
+        self.assertEqual(outcome.available_mounts, ["M000-RTCM32", "XXXX-RTCM32"])
+        self.assertEqual(outcome.station_metadata, metadata)
 
     def test_cache_source_recorded(self):
         o = self.run_with_mounts(["M000-RTCM32"], source=lm.SOURCE_CACHE)

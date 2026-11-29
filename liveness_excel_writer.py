@@ -103,9 +103,12 @@ class LivenessExcelWriter:
         output_dir: str,
         output_file: str,
         station_metadata: Optional[dict] = None,
+        *,
+        caster_name: str = "",
     ):
         self.output_dir = output_dir
         self.output_file = output_file
+        self.caster_name = caster_name
         self.station_metadata = {
             str(code).strip().upper(): value
             for code, value in (station_metadata or {}).items()
@@ -513,9 +516,8 @@ class LivenessExcelWriter:
                 f"{len(missing_codes)}개: {preview}"
             )
 
-    @staticmethod
-    def _station_code_from_mount(mount: str) -> str:
-        return identify_station_code(mount) or ""
+    def _station_code_from_mount(self, mount: str) -> str:
+        return identify_station_code(mount, caster_name=self.caster_name) or ""
 
     @staticmethod
     def _mount_type_from_mount(mount: str) -> str:
