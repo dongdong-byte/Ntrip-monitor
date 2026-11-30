@@ -54,6 +54,32 @@ class SelectCastersTests(unittest.TestCase):
             lm.select_casters([caster("gnssdata")], ["seoul"])
 
 
+class MountSourceTests(unittest.TestCase):
+    def test_nmpnt_uses_local_file_in_auto_mode(self):
+        checker = mock.Mock()
+        mounts = ["ANHN_RTCM23", "DBON-RTCM23"]
+        with mock.patch.object(lm.mount_cache, "read_mounts", return_value=mounts) as read:
+            for source in (None, "auto"):
+                with self.subTest(source=source):
+                    self.assertEqual(
+                        lm.resolve_mounts(checker, "nmpnt", source),
+                        (mounts, lm.SOURCE_LOCAL),
+                    )
+        self.assertEqual(read.call_args.args[0].name, "nmpnt.txt")
+        checker.fetch_mountpoints.assert_not_called()
+
+    def test_explicit_nmpnt_sourcetable_lookup_preserves_local_file(self):
+        checker = mock.Mock()
+        checker.fetch_mountpoints.return_value = ["DBON_RTCM23"]
+        with mock.patch.object(lm.mount_cache, "write_mounts") as write:
+            self.assertEqual(
+                lm.resolve_mounts(checker, "nmpnt", "caster"),
+                (["DBON_RTCM23"], lm.SOURCE_SOURCETABLE),
+            )
+        checker.fetch_mountpoints.assert_called_once_with()
+        write.assert_not_called()
+
+
 class RunAllIsolationTests(unittest.TestCase):
     def test_list_exception_does_not_stop_next_caster(self):
         checker = mock.Mock()

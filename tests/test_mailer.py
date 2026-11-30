@@ -124,13 +124,15 @@ class SendTests(unittest.TestCase):
         self.xlsx = Path(self.temp.name) / "생존현황_gnssdata.xlsx"
         self.xlsx.write_bytes(b"PK fake xlsx")
 
-    def send(self, outcomes, **smtp_side_effect):
+    def send(self, outcomes, *, attach_excel=True, **smtp_side_effect):
         with mock.patch("liveness_mailer.smtplib.SMTP") as smtp_cls:
             server = smtp_cls.return_value.__enter__.return_value
             server.send_message.return_value = {}
             for name, effect in smtp_side_effect.items():
                 getattr(server, name).side_effect = effect
-            ok = LivenessMailer(SMTP).send_report(outcomes, "2026-11-25 17:00")
+            ok = LivenessMailer(SMTP).send_report(
+                outcomes, "2026-11-25 17:00", attach_excel=attach_excel
+            )
         return ok, smtp_cls, server
 
     def test_naverworks_starttls_login_and_attachment(self):
@@ -191,6 +193,20 @@ class SendTests(unittest.TestCase):
             self.assertNotIn(mount, html)
             self.assertNotIn(mount, plain)
         self.assertNotIn("<timeout>", html)
+
+    def test_attachment_can_be_disabled_for_saved_excel(self):
+        o = outcome(results=res(**{"ANHN-RTCM32": "양호"}), excel_path=str(self.xlsx))
+        with mock.patch.object(LivenessMailer, "_attach") as attach:
+            ok, _, server = self.send([o], attach_excel=False)
+
+        self.assertTrue(ok)
+        attach.assert_not_called()
+        msg = server.send_message.call_args.args[0]
+        self.assertEqual(list(msg.iter_attachments()), [])
+        self.assertIsNotNone(msg.get_body(preferencelist=("html",)))
+        plain = msg.get_body(preferencelist=("plain",)).get_content()
+        self.assertNotIn("※ 첨부", plain)
+        self.assertEqual(self.xlsx.read_bytes(), b"PK fake xlsx")
 
     def test_auth_failure_returns_false(self):
         ok, _, _ = self.send(
@@ -284,6 +300,12 @@ class MainExitCodeTests(unittest.TestCase):
         code, send = self.run_main(["--mail"], self.good())
         self.assertEqual(code, 0)
         send.assert_called_once()
+        self.assertTrue(send.call_args.kwargs["attach_excel"])
+
+    def test_no_attachment_flag_is_forwarded_to_mailer(self):
+        code, send = self.run_main(["--mail", "--no-attachment"], self.good())
+        self.assertEqual(code, 0)
+        self.assertFalse(send.call_args.kwargs["attach_excel"])
 
     def test_mail_failure_exits_1(self):
         code, _ = self.run_main(["--mail"], self.good(), mail_ok=False)

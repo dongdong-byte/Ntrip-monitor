@@ -3,7 +3,7 @@
 기본 동작:
   python liveness_main.py
     → config.ini의 모든 캐스터를 차례로 1회 검사
-      캐스터마다 Sourcetable 마운트 전체를 검사하고 output/생존현황_<캐스터명>.xlsx에 누적
+      캐스터별 마운트 목록을 검사하고 output/생존현황_<캐스터명>.xlsx에 누적
 
 선택 실행:
   python liveness_main.py --caster gnssdata
@@ -28,6 +28,9 @@
       이번 결과 저장에 성공한 캐스터별 엑셀을 첨부
       메일 발송에 실패하면 종료 코드 1
 
+  python liveness_main.py --mail --no-attachment
+    → 엑셀 이력을 저장하고 요약 메일의 첨부를 생략
+
   python liveness_main.py --mail-test
     → 검사 없이 짧은 테스트 메일만 발송 (메일 설정 확인용)
 
@@ -43,6 +46,7 @@
 마운트 목록 출처:
   --source auto    → Sourcetable 조회 성공 시 사용, 실패하면 보조 목록 (기본값)
                      완전 수신한 Sourcetable은 보조 목록(mounts/<캐스터명>.txt)에 저장
+                     nmpnt는 임시로 로컬 목록만 사용
   --source caster  → Sourcetable만 사용하고 실패하면 그 캐스터는 검사 불가
   --source file    → 보조 목록만 사용 (진단용)
 
@@ -89,6 +93,8 @@ LIVENESS_CONFIG = {
     # auto: Sourcetable 우선, 실패하면 보조 목록(mounts/<캐스터명>.txt)
     # (예전 주석의 "GET /에 404"는 인증 헤더 때문이었음. docs/sourcetable.md)
     "MOUNT_SOURCE": "auto",
+    # Sourcetable 자동 조회를 중단한 캐스터의 수동 관리 목록.
+    "LOCAL_MOUNT_CASTERS": {"nmpnt"},
 
     # NTRIP 요청 변형 (v1 / v2 / client / auto / both / all)
     #   auto   : 캐스터별로 시작 시 v2 요청 1회로 버전을 탐지해 고정 (기본값)
@@ -109,11 +115,12 @@ LIVENESS_CONFIG = {
     "OUTPUT_FILE_TEMPLATE": "생존현황_{caster}.xlsx",
 
     # 메일: 계정·수신자는 config.ini [smtp], 서버는 config_loader의 고정값
-    # (smtp.worksmobile.com:587, STARTTLS). 엑셀은 항상 첨부한다.
+    # (smtp.worksmobile.com:587, STARTTLS). 기본 발송에는 엑셀을 첨부한다.
 }
 
 SOURCE_SOURCETABLE = "Sourcetable"
 SOURCE_CACHE = "보조 목록"
+SOURCE_LOCAL = "로컬 목록"
 
 logger = logging.getLogger("gnss_crawler")
 
@@ -131,6 +138,7 @@ class Options:
     list_only: bool = False
     casters: List[str] = field(default_factory=list)
     filters: List[str] = field(default_factory=list)
+    attach_excel: bool = True
 
 
 @dataclass
@@ -144,7 +152,7 @@ class CasterOutcome:
     name: str
     results: Dict[str, MountResult] = field(default_factory=dict)
     check_time: str = ""
-    mount_source: str = ""             # Sourcetable / 보조 목록
+    mount_source: str = ""             # Sourcetable / 보조 목록 / 로컬 목록
     excel_path: Optional[str] = None   # 이번 결과 저장에 성공한 파일만
     error: str = ""                    # 검사 불가 사유
     excel_error: str = ""              # 엑셀 저장 실패 사유
@@ -221,11 +229,11 @@ def resolve_mounts(
 ) -> Tuple[list, str]:
     """설정된 출처에 따라 검사할 마운트 목록을 결정합니다.
 
-    auto:   Sourcetable을 먼저 조회하고 실패하면 보조 목록 사용 (기본값)
+    auto:   수동 관리 캐스터는 로컬 목록, 그 외는 Sourcetable 우선 (기본값)
     caster: Sourcetable만 사용
     file:   보조 목록만 사용 (진단용)
 
-    Sourcetable을 완전히 수신하면 보조 목록(mounts/<캐스터명>.txt)을 갱신합니다.
+    자동 관리 캐스터는 Sourcetable을 완전히 수신하면 보조 목록을 갱신합니다.
     반환: (마운트 목록, 실제로 사용한 출처). 실패하면 ([], "").
     """
     selected_source = (source or LIVENESS_CONFIG["MOUNT_SOURCE"]).strip().lower()
@@ -238,16 +246,18 @@ def resolve_mounts(
         return [], ""
 
     cache_file = mount_cache.cache_path(LIVENESS_CONFIG["MOUNTS_DIR"], caster_name)
+    local_managed = caster_name.lower() in LIVENESS_CONFIG["LOCAL_MOUNT_CASTERS"]
 
-    if selected_source == "file":
-        logger.info(f"[{caster_name}] 마운트 목록 출처: 보조 목록 {cache_file.name}")
+    if selected_source == "file" or (selected_source == "auto" and local_managed):
+        file_source = SOURCE_LOCAL if local_managed else SOURCE_CACHE
+        logger.info(f"[{caster_name}] 마운트 목록 출처: {file_source} {cache_file.name}")
         mounts = mount_cache.read_mounts(cache_file)
 
         if not mounts:
-            logger.error(f"[{caster_name}] 보조 목록에서 검사할 마운트를 확보하지 못했습니다.")
+            logger.error(f"[{caster_name}] {file_source}에서 검사할 마운트를 확보하지 못했습니다.")
             return [], ""
 
-        return mounts, SOURCE_CACHE
+        return mounts, file_source
 
     logger.info(f"[{caster_name}] 마운트 목록 출처: Sourcetable 조회")
     # fetch_mountpoints는 완전 수신이 확인된 목록만 돌려준다. (ntrip/sourcetable.py)
@@ -261,9 +271,10 @@ def resolve_mounts(
             if clean_mount_name(mount)
         })
         logger.info(f"[{caster_name}] Sourcetable 마운트 {len(mounts)}개 사용")
-        mount_cache.write_mounts(
-            cache_file, mounts, source=f"{checker.host}:{checker.port}"
-        )
+        if not local_managed:
+            mount_cache.write_mounts(
+                cache_file, mounts, source=f"{checker.host}:{checker.port}"
+            )
         return mounts, SOURCE_SOURCETABLE
 
     if selected_source == "caster":
@@ -357,7 +368,7 @@ def run_caster(caster: CasterConfig, options: Options) -> CasterOutcome:
         checker, caster.name, options.mount_source
     )
     if not mounts:
-        outcome.error = "검사할 마운트 목록을 확보하지 못함 (Sourcetable·보조 목록 모두 실패)"
+        outcome.error = "검사할 마운트 목록을 확보하지 못함"
         return outcome
 
     outcome.available_mounts = mounts
@@ -426,12 +437,14 @@ def log_run_summary(outcomes: List[CasterOutcome]) -> None:
             logger.info(line)
 
 
-def send_mail(outcomes: List[CasterOutcome], smtp: SmtpConfig, run_time: str) -> bool:
+def send_mail(
+    outcomes: List[CasterOutcome], smtp: SmtpConfig, run_time: str, *, attach_excel: bool = True
+) -> bool:
     """모든 캐스터 결과를 메일 1통으로 보낸다. 반환: 발송 성공 여부.
 
     검사에 실패한 캐스터가 있어도 보낸다. 실패 내용은 메일의 "확인 필요"에 표시된다.
     """
-    return build_mailer(smtp).send_report(outcomes, run_time)
+    return build_mailer(smtp).send_report(outcomes, run_time, attach_excel=attach_excel)
 
 
 def now_text() -> str:
@@ -478,6 +491,11 @@ def parse_arguments(args: list) -> Options:
 
         if arg == "--mail":
             options.send_mail = True
+            index += 1
+            continue
+
+        if arg == "--no-attachment":
+            options.attach_excel = False
             index += 1
             continue
 
@@ -567,7 +585,7 @@ def main() -> None:
         outcomes = run_all(casters, options)
         mail_ok = True
         if options.send_mail:
-            mail_ok = send_mail(outcomes, config.smtp, run_time)
+            mail_ok = send_mail(outcomes, config.smtp, run_time, attach_excel=options.attach_excel)
         return all(o.ok for o in outcomes) and mail_ok
 
     if options.loop_interval is None:

@@ -47,13 +47,15 @@ class LivenessMailer:
     # ─────────────────────────────────────────────
     # 발송
     # ─────────────────────────────────────────────
-    def send_report(self, outcomes: list, run_time: str) -> bool:
+    def send_report(self, outcomes: list, run_time: str, *, attach_excel: bool = True) -> bool:
         """검사 요약 메일을 보낸다. 반환: 발송 성공 여부."""
-        subject, body = build_report(outcomes, run_time)
-        attachments = [
-            o.excel_path for o in outcomes
-            if o.excel_path and not o.error and not o.excel_error
-        ]
+        subject, body = build_report(outcomes, run_time, attach_excel=attach_excel)
+        attachments = []
+        if attach_excel:
+            attachments = [
+                o.excel_path for o in outcomes
+                if o.excel_path and not o.error and not o.excel_error
+            ]
         return self._send(subject, body, attachments, html_body=build_html_report(outcomes, run_time))
 
     def send_test(self, run_time: str) -> bool:
@@ -213,7 +215,7 @@ def collect_notices(outcomes: list) -> List[str]:
     return notices
 
 
-def build_report(outcomes: list, run_time: str) -> Tuple[str, str]:
+def build_report(outcomes: list, run_time: str, *, attach_excel: bool = True) -> Tuple[str, str]:
     """(제목, 본문)을 만든다."""
     checked = [o for o in outcomes if o.results and not o.error]
     total = sum(len(o.results) for o in checked)
@@ -247,7 +249,8 @@ def build_report(outcomes: list, run_time: str) -> Tuple[str, str]:
     for o in outcomes:
         lines.extend(_caster_section(o))
 
-    lines.append("※ 첨부: 이번 결과가 저장된 캐스터별 누적 엑셀")
+    if attach_excel:
+        lines.append("※ 첨부: 이번 결과가 저장된 캐스터별 누적 엑셀")
     lines.append("※ 본 메일은 NTRIP 생존 검사 프로그램에서 자동 발송되었습니다.")
     return subject, "\n".join(lines)
 
