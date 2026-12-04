@@ -18,9 +18,10 @@ class StationCodeTests(unittest.TestCase):
         for name in ("YNJU_RTCM30", "NOHYPHEN", "A-B-C", "-RTCM32", "ANHN-", ""):
             self.assertIsNone(metadata_store.station_code(name), name)
 
-    def test_nmpnt_recognizes_underscore_rtcm_names(self):
+    def test_gnssdata_and_nmpnt_recognize_underscore_rtcm_names(self):
         self.assertEqual(metadata_store.station_code("YNJU_RTCM30", caster_name="nmpnt"), "YNJU")
-        self.assertIsNone(metadata_store.station_code("YNJU_RTCM30", caster_name="gnssdata"))
+        self.assertEqual(metadata_store.station_code("YNJU_RTCM30", caster_name="gnssdata"), "YNJU")
+        self.assertIsNone(metadata_store.station_code("YNJU_RTCM30", caster_name="seoul"))
         self.assertIsNone(metadata_store.station_code("YNJU_TEST", caster_name="nmpnt"))
 
 
@@ -41,14 +42,14 @@ class SyncTests(unittest.TestCase):
         self.write({"ANHN": {"station_name": "안흥 감시국", "agency": "국립해양측위정보원"}})
         added = metadata_store.add_missing(
             self.path,
-            ["ANHN-RTCM32", "GGEO-BINEX", "GGEO-RTCM32", "YNJU_RTCM30"],
+            ["ANHN-RTCM32", "GGEO-BINEX", "GGEO-RTCM32", "YNJU_TEST"],
         )
         self.assertEqual(added, ["GGEO"])
         data = self.read()
         self.assertEqual(list(data), ["ANHN", "GGEO"])
         self.assertEqual(data["ANHN"]["station_name"], "안흥 감시국")
         self.assertEqual(data["GGEO"], {"station_name": "", "agency": ""})
-        self.assertNotIn("YNJU_RTCM30", data)
+        self.assertNotIn("YNJU_TEST", data)
         self.assertNotIn("YNJU", data)
 
     def test_lowercase_existing_key_not_duplicated(self):

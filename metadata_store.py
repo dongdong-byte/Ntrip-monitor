@@ -32,7 +32,7 @@ FIELDS = ("station_name", "agency")
 # 확인된 명명 규칙: <관측소코드>-<형식>  예) ANHN-RTCM32, GGEO-BINEX
 # 하이픈이 정확히 하나이고 양쪽이 영문·숫자인 경우만 코드로 인정한다.
 _MOUNT_RE = re.compile(r"^([A-Za-z0-9]{2,10})-([A-Za-z0-9.]+)$")
-_NMPNT_MOUNT_RE = re.compile(r"^([A-Za-z0-9]{2,10})_RTCM[0-9]+$", re.IGNORECASE)
+_UNDERSCORE_RTCM_MOUNT_RE = re.compile(r"^([A-Za-z0-9]{2,10})_RTCM[0-9]+$", re.IGNORECASE)
 
 
 def metadata_path(metadata_dir, caster_name: str) -> Path:
@@ -42,8 +42,8 @@ def metadata_path(metadata_dir, caster_name: str) -> Path:
 def station_code(mount: str, *, caster_name: str = "") -> Optional[str]:
     """명명 규칙으로 식별 가능한 관측소 코드. 불명확하면 None."""
     match = _MOUNT_RE.match(mount.strip())
-    if match is None and caster_name == "nmpnt":
-        match = _NMPNT_MOUNT_RE.match(mount.strip())
+    if match is None and caster_name.lower() in {"gnssdata", "nmpnt"}:
+        match = _UNDERSCORE_RTCM_MOUNT_RE.match(mount.strip())
     return match.group(1).upper() if match else None
 
 

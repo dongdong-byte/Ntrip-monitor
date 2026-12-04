@@ -55,6 +55,30 @@ class SelectCastersTests(unittest.TestCase):
 
 
 class MountSourceTests(unittest.TestCase):
+    def test_seoul_always_uses_local_mounts_and_read_only_metadata(self):
+        checker = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            mount_file = Path(directory) / "seoul.txt"
+            mount_file.write_text("DBON-RTCM32\nGANS-RTCM32\n", encoding="utf-8")
+            metadata_file = Path(directory) / "seoul.json"
+            metadata = '{"DBON": {"station_name": "도봉", "agency": "도봉"}}'
+            metadata_file.write_text(metadata, encoding="utf-8")
+            with mock.patch.dict(lm.LIVENESS_CONFIG, MOUNTS_DIR=directory, METADATA_DIR=directory):
+                for source in (None, "auto", "caster", "file"):
+                    with self.subTest(source=source):
+                        self.assertEqual(
+                            lm.resolve_mounts(checker, "seoul", source),
+                            (["DBON-RTCM32", "GANS-RTCM32"], lm.SOURCE_LOCAL),
+                        )
+                self.assertEqual(
+                    lm.sync_station_metadata("seoul", ["DBON-RTCM32", "GANS-RTCM32"]),
+                    {"DBON": {"station_name": "도봉", "agency": "도봉"}},
+                )
+                self.assertEqual(metadata_file.read_text(encoding="utf-8"), metadata)
+                mount_file.unlink()
+                self.assertEqual(lm.resolve_mounts(checker, "seoul", "caster"), ([], ""))
+        checker.fetch_mountpoints.assert_not_called()
+
     def test_nmpnt_uses_local_file_in_auto_mode(self):
         checker = mock.Mock()
         mounts = ["ANHN_RTCM23", "DBON-RTCM23"]

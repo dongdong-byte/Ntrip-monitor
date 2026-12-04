@@ -31,7 +31,12 @@ from metadata_store import station_code
 
 logger = logging.getLogger("gnss_crawler")
 
-SUBJECT_PREFIX = "[NTRIP 생존현황]"
+SUBJECT_PREFIX = "[NTRIP Caster 점검 현황]"
+CASTER_DISPLAY_NAMES = {
+    "gnssdata": "GNSSdata 데이터 통합 센터",
+    "seoul": "서울시",
+    "nmpnt": "국립해양측위정보원",
+}
 CACHE_SOURCE_LABEL = "보조 목록"
 UNKNOWN_AGENCY = "소속미확인"
 XLSX_MIME = ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -160,6 +165,10 @@ class LivenessMailer:
 # ─────────────────────────────────────────────
 # 메일 내용 작성 (발송과 분리 → 단위 테스트 가능)
 # ─────────────────────────────────────────────
+def _caster_display_name(name: str) -> str:
+    return CASTER_DISPLAY_NAMES.get(name.lower(), name)
+
+
 def _group_mounts_by_agency(mounts, outcome) -> dict:
     grouped = defaultdict(list)
     for mount in mounts:
@@ -169,10 +178,10 @@ def _group_mounts_by_agency(mounts, outcome) -> dict:
     return grouped
 
 
-def _agency_counts(results, grouped):
+def _agency_summary(results, grouped):
     for agency, mounts in sorted(grouped.items()):
-        alive = sum(results[mount].status == STATUS_ALIVE for mount in mounts)
-        yield agency, len(mounts), alive, len(mounts) - alive
+        problem_mounts = sorted(mount for mount in mounts if results[mount].status != STATUS_ALIVE)
+        yield agency, len(mounts), len(mounts) - len(problem_mounts), problem_mounts
 
 
 def _unknown_mount_lines(results, mounts):
@@ -181,6 +190,7 @@ def _unknown_mount_lines(results, mounts):
 
 def _agency_notices(o) -> List[str]:
     """기관의 마운트를 모두 검사했고 전부 이상일 때 점검을 요청한다."""
+    display_name = _caster_display_name(o.name)
     mounts_by_agency = _group_mounts_by_agency(o.available_mounts, o)
     mounts_by_agency.pop(UNKNOWN_AGENCY, None)
 
@@ -191,7 +201,7 @@ def _agency_notices(o) -> List[str]:
             for mount in mounts
         ):
             notices.append(
-                f"[{o.name}] {agency} 검사 대상 {len(mounts)}개 모두 이상. 점검 바랍니다."
+                f"{display_name} : {agency} 검사 대상 {len(mounts)}개 모두 이상. 점검 바랍니다."
             )
     return notices
 
@@ -200,17 +210,18 @@ def collect_notices(outcomes: list) -> List[str]:
     """맨 위 '확인 필요'에 올릴 항목. 없으면 빈 목록."""
     notices = []
     for o in outcomes:
+        display_name = _caster_display_name(o.name)
         if o.error:
-            notices.append(f"[{o.name}] 검사 불가: {o.error}")
+            notices.append(f"{display_name} 검사 불가: {o.error}")
             continue
         notices.extend(_agency_notices(o))
         if o.excel_error:
             notices.append(
-                f"[{o.name}] 엑셀 저장 실패 → 이번 결과는 첨부하지 않음 ({o.excel_error})"
+                f"{display_name} 엑셀 저장 실패 → 이번 결과는 첨부하지 않음 ({o.excel_error})"
             )
         if o.mount_source == CACHE_SOURCE_LABEL:
             notices.append(
-                f"[{o.name}] 보조 목록으로 검사함 (자동 대체 또는 --source file 지정)"
+                f"{display_name} 보조 목록으로 검사함 (자동 대체 또는 --source file 지정)"
             )
     return notices
 
@@ -256,15 +267,16 @@ def build_report(outcomes: list, run_time: str, *, attach_excel: bool = True) ->
 
 
 def _caster_section(o) -> List[str]:
+    display_name = _caster_display_name(o.name)
     if o.error or not o.results:
-        return [f"=== [{o.name}] 검사 불가 ===", f"  {o.error or '판별 결과 없음'}", ""]
+        return [f"=== {display_name} 검사 불가 ===", f"  {o.error or '판별 결과 없음'}", ""]
 
     grouped = _group_mounts_by_agency(o.results, o)
     unknown = grouped.pop(UNKNOWN_AGENCY, [])
     lines = [
-        f"=== [{o.name}] 기관별 점검 현황 ===",
-        *(f"  - {agency} · 검사 {total}개 / 양호 {alive}개 / 이상 {problems}개"
-          for agency, total, alive, problems in _agency_counts(o.results, grouped)),
+        f"=== {display_name} NTRIP Caster 점검 현황 (요약) ===",
+        *(f"  - {agency} · 검사 {total}개 / 양호 {alive}개 / 이상 {len(problem_mounts)}개"
+          for agency, total, alive, problem_mounts in _agency_summary(o.results, grouped)),
     ]
     if unknown:
         lines.extend(["", f"■ {UNKNOWN_AGENCY} ({len(unknown)}개)"])
@@ -275,16 +287,23 @@ def _caster_section(o) -> List[str]:
 
 def build_html_report(outcomes: list, run_time: str) -> str:
     """첨부를 열지 않아도 기관별 상태를 확인할 수 있는 본문."""
-    header_style = "padding:8px;text-align:left;background:#eaf0f6;color:#172b45"
+    header_style = "padding:8px;text-align:left;background:#eaf0f6;color:#172b45;word-break:keep-all"
     cell_style = "padding:8px;border-bottom:1px solid #dce3eb"
     header_cells = "".join(
-        f'<th scope="col" style="{header_style}">{heading}</th>'
-        for heading in ("기관", "검사", "양호", "이상")
+        f'<th scope="col" style="{header_style}{column_style}">{heading}</th>'
+        for heading, column_style in (
+            ("기관", ";width:14%"),
+            ("마운트 포인트 검사 총수", ";width:16%"),
+            ("양호", ";width:5%;white-space:nowrap"),
+            ("이상", ";width:5%;white-space:nowrap"),
+            ("상세", ""),
+        )
     )
     sections = []
 
     for outcome in outcomes:
-        sections.append(f"<h2>{escape(outcome.name)} 기관별 점검 현황</h2>")
+        display_name = _caster_display_name(outcome.name)
+        sections.append(f"<h2>{escape(display_name)} 기관별 점검 현황</h2>")
 
         if outcome.error or not outcome.results:
             reason = escape(outcome.error or "판별 결과 없음")
@@ -295,15 +314,18 @@ def build_html_report(outcomes: list, run_time: str) -> str:
         unknown = grouped.pop(UNKNOWN_AGENCY, [])
         if grouped:
             sections.append(
-                '<table style="border-collapse:collapse;width:100%;max-width:720px;font-size:14px">'
+                '<table width="100%" style="border-collapse:collapse;width:100%;font-size:14px">'
                 f"<thead><tr>{header_cells}</tr></thead><tbody>"
             )
-            for agency, total, alive, problems in _agency_counts(outcome.results, grouped):
-                color = "#9a3412" if problems else "#166534"
+            for agency, total, alive, problem_mounts in _agency_summary(outcome.results, grouped):
+                color = "#9a3412" if problem_mounts else "#166534"
+                details = ", ".join(escape(mount) for mount in problem_mounts)
                 sections.append(
-                    f'<tr><th scope="row" style="{cell_style};text-align:left">{escape(agency)}</th>'
+                    f'<tr><th scope="row" style="{cell_style};text-align:left;word-break:keep-all">'
+                    f'{escape(agency)}</th>'
                     f'<td style="{cell_style}">{total}</td><td style="{cell_style}">{alive}</td>'
-                    f'<td style="{cell_style};color:{color}"><strong>{problems}</strong></td></tr>'
+                    f'<td style="{cell_style};color:{color}"><strong>{len(problem_mounts)}</strong></td>'
+                    f'<td style="{cell_style};overflow-wrap:anywhere">{details}</td></tr>'
                 )
             sections.append("</tbody></table>")
         if unknown:

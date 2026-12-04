@@ -1,6 +1,6 @@
 # 수동 관리 마운트 목록 (nmpnt)
 # 서울시·국토지리정보원·공간정보연구원 소속 마운트는 하이픈(-)을 사용합니다.
-# 마운트 수: 163
+# 마운트 수: 162
 # 기본 점검은 이 목록을 사용합니다.
 ANHN_RTCM23
 ANHN_RTCM30
@@ -89,7 +89,6 @@ JUMN_RTCM30
 JUMN_RTCM32
 JUNG-RTCM23
 JUNJ-RTCM23
-KANR_RTCM23
 KIMC-RTCM23
 KUNW-RTCM23
 KWNJ-RTCM23

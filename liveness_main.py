@@ -1,5 +1,8 @@
 """CLI 진입점: NTRIP 마운트포인트 실시간 생존 판별 → 캐스터별 엑셀 누적
 
+사용법: python liveness_main.py [옵션] [관측소 또는 마운트 ...]
+  -h, --help       → 실행 예시와 옵션 설명 표시
+
 기본 동작:
   python liveness_main.py
     → config.ini의 모든 캐스터를 차례로 1회 검사
@@ -49,6 +52,7 @@
                      nmpnt는 임시로 로컬 목록만 사용
   --source caster  → Sourcetable만 사용하고 실패하면 그 캐스터는 검사 불가
   --source file    → 보조 목록만 사용 (진단용)
+  seoul은 --source 설정과 관계없이 로컬 마운트 목록과 JSON을 읽기만 한다.
 
 장애 격리:
   한 캐스터의 검사나 엑셀 저장이 실패해도 나머지 캐스터는 계속 검사한다.
@@ -95,6 +99,8 @@ LIVENESS_CONFIG = {
     "MOUNT_SOURCE": "auto",
     # Sourcetable 자동 조회를 중단한 캐스터의 수동 관리 목록.
     "LOCAL_MOUNT_CASTERS": {"nmpnt"},
+    # 마운트 목록과 메타데이터를 항상 로컬 파일에서 읽기만 하는 캐스터.
+    "LOCAL_ONLY_CASTERS": {"seoul"},
 
     # NTRIP 요청 변형 (v1 / v2 / client / auto / both / all)
     #   auto   : 캐스터별로 시작 시 v2 요청 1회로 버전을 탐지해 고정 (기본값)
@@ -213,12 +219,13 @@ def build_mailer(smtp: SmtpConfig) -> LivenessMailer:
 # 마운트 목록 / 메타데이터
 # ─────────────────────────────────────────────
 def sync_station_metadata(caster_name: str, mounts: list) -> dict:
-    """미등록 관측소를 빈 항목으로 추가한 뒤, writer용 메타데이터를 읽습니다.
+    """로컬 전용 캐스터는 JSON을 읽고, 나머지는 미등록 관측소도 추가합니다.
 
     필터 적용 전의 전체 마운트 목록을 넘겨야 미등록 관측소를 빠짐없이 찾습니다.
     """
     path = metadata_store.metadata_path(LIVENESS_CONFIG["METADATA_DIR"], caster_name)
-    metadata_store.add_missing(path, mounts)
+    if caster_name.lower() not in LIVENESS_CONFIG["LOCAL_ONLY_CASTERS"]:
+        metadata_store.add_missing(path, mounts)
     return metadata_store.load(path)
 
 
@@ -233,6 +240,7 @@ def resolve_mounts(
     caster: Sourcetable만 사용
     file:   보조 목록만 사용 (진단용)
 
+    로컬 전용 캐스터는 출처 설정에 관계없이 로컬 목록을 사용합니다.
     자동 관리 캐스터는 Sourcetable을 완전히 수신하면 보조 목록을 갱신합니다.
     반환: (마운트 목록, 실제로 사용한 출처). 실패하면 ([], "").
     """
@@ -246,9 +254,11 @@ def resolve_mounts(
         return [], ""
 
     cache_file = mount_cache.cache_path(LIVENESS_CONFIG["MOUNTS_DIR"], caster_name)
-    local_managed = caster_name.lower() in LIVENESS_CONFIG["LOCAL_MOUNT_CASTERS"]
+    caster_key = caster_name.lower()
+    local_only = caster_key in LIVENESS_CONFIG["LOCAL_ONLY_CASTERS"]
+    local_managed = local_only or caster_key in LIVENESS_CONFIG["LOCAL_MOUNT_CASTERS"]
 
-    if selected_source == "file" or (selected_source == "auto" and local_managed):
+    if local_only or selected_source == "file" or (selected_source == "auto" and local_managed):
         file_source = SOURCE_LOCAL if local_managed else SOURCE_CACHE
         logger.info(f"[{caster_name}] 마운트 목록 출처: {file_source} {cache_file.name}")
         mounts = mount_cache.read_mounts(cache_file)
@@ -557,10 +567,15 @@ def parse_arguments(args: list) -> Options:
 
 
 def main() -> None:
+    args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(__doc__.strip())
+        return
+
     setup_logging()
 
     try:
-        options = parse_arguments(sys.argv[1:])
+        options = parse_arguments(args)
         config = load_config()
         casters = select_casters(config.casters, options.casters)
     except (ValueError, ConfigError) as exc:

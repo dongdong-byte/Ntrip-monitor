@@ -40,10 +40,10 @@ class BuildReportTests(unittest.TestCase):
             "A-RTCM32": MountResult("A-RTCM32", "오류", detail="연결 실패"),
         }, excel_path="x.xlsx")
         subject, body = build_report([o], "2026-11-25 17:00")
-        self.assertEqual(subject, "[NTRIP 생존현황] 2026-11-25 17:00 — 양호 1/4")
+        self.assertEqual(subject, "[NTRIP Caster 점검 현황] 2026-11-25 17:00 — 양호 1/4")
         self.assertTrue(body.startswith("■ 요약:"))
         self.assertIn("마운트 4개 중 양호 1개 / 이상 3개", body)
-        self.assertIn("=== [gnssdata] 기관별 점검 현황 ===", body)
+        self.assertIn("=== GNSSdata 데이터 통합 센터 NTRIP Caster 점검 현황 (요약) ===", body)
         self.assertIn("■ 소속미확인 (4개)", body)
         for mount, result in o.results.items():
             self.assertIn(f"  - {mount} · {result.status}", body)
@@ -75,7 +75,7 @@ class BuildReportTests(unittest.TestCase):
         self.assertTrue(subject.startswith("[확인 필요]"))
         top = body.split("=== [")[0]
         self.assertIn(
-            "[gnssdata] 서울시 검사 대상 4개 모두 이상. 점검 바랍니다.", top,
+            "GNSSdata 데이터 통합 센터 : 서울시 검사 대상 4개 모두 이상. 점검 바랍니다.", top,
         )
         self.assertEqual(top.count("점검 바랍니다."), 1)
 
@@ -101,13 +101,13 @@ class BuildReportTests(unittest.TestCase):
             outcome("seoul", error="검사할 마운트 목록을 확보하지 못함"),
         ]
         subject, body = build_report(outcomes, "t")
-        self.assertTrue(subject.startswith("[확인 필요] [NTRIP 생존현황]"))
+        self.assertTrue(subject.startswith("[확인 필요] [NTRIP Caster 점검 현황]"))
         top = body.split("=== [")[0]
-        self.assertIn("[gnssdata] 엑셀 저장 실패 → 이번 결과는 첨부하지 않음", top)
-        self.assertIn("[gnssdata] 보조 목록으로 검사함", top)
-        self.assertIn("[seoul] 검사 불가: 검사할 마운트 목록을 확보하지 못함", top)
-        self.assertIn("=== [gnssdata] 기관별 점검 현황 ===", body)
-        self.assertIn("=== [seoul] 검사 불가 ===", body)
+        self.assertIn("GNSSdata 데이터 통합 센터 엑셀 저장 실패 → 이번 결과는 첨부하지 않음", top)
+        self.assertIn("GNSSdata 데이터 통합 센터 보조 목록으로 검사함", top)
+        self.assertIn("서울시 검사 불가: 검사할 마운트 목록을 확보하지 못함", top)
+        self.assertIn("=== GNSSdata 데이터 통합 센터 NTRIP Caster 점검 현황 (요약) ===", body)
+        self.assertIn("=== 서울시 검사 불가 ===", body)
         # 검사 결과는 엑셀 저장 실패와 무관하게 집계
         self.assertIn("캐스터 2개, 마운트 1개 중 양호 1개", body)
 
@@ -166,11 +166,14 @@ class SendTests(unittest.TestCase):
         ok, _, server = self.send([
             outcome("caster<&>", results=res(**{
                 "OK-RTCM32": "양호", "OK-BINEX": "무데이터",
-                "ER-RTCM32": "오류", "YNJU_RTCM30": "미등록",
+                "ER-RTCM32": "오류", "ER-BINEX": "무데이터",
+                "GOOD-RTCM32": "양호", "YNJU_RTCM30": "미등록",
             }), station_metadata={
                 "OK": {"agency": "기관 <A>"}, "ER": {"agency": "기관 B"},
+                "GOOD": {"agency": "기관 C"},
             }),
             outcome("seoul", error="연결 실패 <timeout>"),
+            outcome("nmpnt", error="연결 실패"),
         ])
         self.assertTrue(ok)
         msg = server.send_message.call_args.args[0]
@@ -181,16 +184,23 @@ class SendTests(unittest.TestCase):
             "caster&lt;&amp;&gt;", "검사 불가", "연결 실패 &lt;timeout&gt;",
         ):
             self.assertIn(value, html)
-        self.assertRegex(html, r"기관 &lt;A&gt;</th><td[^>]*>2</td><td[^>]*>1</td><td[^>]*><strong>1</strong>")
-        self.assertIn("<h2>caster&lt;&amp;&gt; 기관별 점검 현황</h2><table", html)
-        self.assertRegex(html, r"기관 B</th><td[^>]*>1</td><td[^>]*>0</td><td[^>]*><strong>1</strong>")
+        self.assertRegex(html, r'이상</th><th scope="col"[^>]*>상세</th></tr>')
+        self.assertRegex(html, r"기관 &lt;A&gt;</th><td[^>]*>2</td><td[^>]*>1</td><td[^>]*><strong>1</strong></td><td[^>]*>OK-BINEX</td></tr>")
+        self.assertIn('<h2>caster&lt;&amp;&gt; 기관별 점검 현황</h2><table width="100%"', html)
+        self.assertNotIn("max-width", html)
+        self.assertIn("<h2>서울시 기관별 점검 현황</h2>", html)
+        self.assertIn("<h2>국립해양측위정보원 기관별 점검 현황</h2>", html)
+        self.assertIn("<li>국립해양측위정보원 검사 불가: 연결 실패</li>", html)
+        self.assertRegex(html, r"기관 B</th><td[^>]*>2</td><td[^>]*>0</td><td[^>]*><strong>2</strong></td><td[^>]*>ER-BINEX, ER-RTCM32</td></tr>")
+        self.assertRegex(html, r"기관 C</th><td[^>]*>1</td><td[^>]*>1</td><td[^>]*><strong>0</strong></td><td[^>]*></td></tr>")
         self.assertIn("</table><h3>소속미확인 (1개)</h3><ul><li>YNJU_RTCM30 · 미등록</li></ul>", html)
         self.assertNotIn("소속미확인</th>", html)
         plain = msg.get_body(preferencelist=("plain",)).get_content()
         self.assertIn("기관 <A> · 검사 2개 / 양호 1개 / 이상 1개", plain)
         self.assertIn("■ 소속미확인 (1개)\n  - YNJU_RTCM30 · 미등록", plain)
-        for mount in ("OK-RTCM32", "OK-BINEX", "ER-RTCM32"):
+        for mount in ("OK-RTCM32", "GOOD-RTCM32"):
             self.assertNotIn(mount, html)
+        for mount in ("OK-RTCM32", "OK-BINEX", "ER-RTCM32", "ER-BINEX", "GOOD-RTCM32"):
             self.assertNotIn(mount, plain)
         self.assertNotIn("<timeout>", html)
 
