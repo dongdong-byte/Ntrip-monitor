@@ -12,6 +12,7 @@ from unittest import mock
 import liveness_main as lm
 from config_loader import CasterConfig, SmtpConfig
 from liveness_checker import MountResult
+import liveness_mailer as lm_mailer
 from liveness_mailer import LivenessMailer, build_report
 
 SMTP = SmtpConfig(user="sender@example.com", password="pw", mail_to=["to@example.com"])
@@ -79,6 +80,23 @@ class BuildReportTests(unittest.TestCase):
             "안성 | ANSG | X | O | O | - | - | 국토지리정보원",
             body,
         )
+
+    def test_agency_summary_lists_station_names(self):
+        o = outcome(
+            results=res(**{
+                "ANSG-RTCM23": "무데이터", "ANSG-RTCM32": "양호",
+                "BOEN-RTCM32": "양호", "CHJU-RTCM32": "양호",
+            }),
+            station_metadata={
+                "ANSG": {"station_name": "안성", "agency": "국토지리정보원"},
+                "BOEN": {"station_name": "보은", "agency": "국토지리정보원"},
+                "CHJU": {"agency": "국토지리정보원"},
+            },
+        )
+        _, body = build_report([o], "t")
+        self.assertIn("국토지리정보원 | 1/4 | ANSG | ANSG, BOEN, CHJU", body)
+        html = lm_mailer.build_html_report([o], "t")
+        self.assertIn("ANSG, BOEN, CHJU", html)
 
     def test_agency_notice_when_all_mounts_are_unhealthy(self):
         statuses = {
@@ -208,18 +226,18 @@ class SendTests(unittest.TestCase):
             self.assertIn(value, html)
         self.assertIn("Source (Mount Point)", html)
         self.assertIn('colspan="2"', html)
-        self.assertRegex(html, r"기관 &lt;A&gt;</th><td[^>]*><strong>1</strong></td><td[^>]*>2</td><td[^>]*><strong>1</strong></td><td[^>]*>1</td></tr>")
+        self.assertRegex(html, r"기관 &lt;A&gt;</th><td[^>]*><strong>1</strong></td><td[^>]*>2</td><td[^>]*>OK</td><td[^>]*>OK</td></tr>")
         self.assertIn("1. caster&lt;&amp;&gt;</h2>", html)
         self.assertNotIn("max-width", html)
         self.assertIn("2. 서울시</h2>", html)
         self.assertIn("3. 국립해양측위정보원</h2>", html)
         self.assertIn("<li>국립해양측위정보원 검사 불가: 연결 실패</li>", html)
-        self.assertRegex(html, r"기관 B</th><td[^>]*><strong>2</strong></td><td[^>]*>2</td><td[^>]*><strong>1</strong></td><td[^>]*>1</td></tr>")
-        self.assertRegex(html, r"기관 C</th><td[^>]*><strong>0</strong></td><td[^>]*>1</td><td[^>]*><strong>0</strong></td><td[^>]*>1</td></tr>")
+        self.assertRegex(html, r"기관 B</th><td[^>]*><strong>2</strong></td><td[^>]*>2</td><td[^>]*>ER</td><td[^>]*>ER</td></tr>")
+        self.assertRegex(html, r"기관 C</th><td[^>]*><strong>0</strong></td><td[^>]*>1</td><td[^>]*>-</td><td[^>]*>GOOD</td></tr>")
         self.assertIn("<strong>소속 미확인 :</strong> YNJU_RTCM30 · 미등록", html)
         self.assertNotIn("소속미확인</th>", html)
         plain = msg.get_body(preferencelist=("plain",)).get_content()
-        self.assertIn("기관 <A> | 1/2 | 1/1", plain)
+        self.assertIn("기관 <A> | 1/2 | OK | OK", plain)
         self.assertIn("소속 미확인 : YNJU_RTCM30 · 미등록", plain)
         self.assertNotIn("GOOD-RTCM32", html)
         self.assertNotIn("GOOD-RTCM32", plain)

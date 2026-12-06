@@ -341,11 +341,17 @@ def _agency_rows(outcome):
     for agency, mounts in sorted(grouped.items()):
         stations = _station_groups(outcome, mounts)
         bad_mounts = [m for m in mounts if outcome.results[m].status != STATUS_ALIVE]
+        # 요약 표의 관측소 목록은 영문 관측소 코드로 표시한다.
         bad_stations = [
-            code for code, station_mounts in stations.items()
+            code for code, station_mounts in sorted(stations.items())
             if any(outcome.results[m].status != STATUS_ALIVE for m in station_mounts)
         ]
-        yield agency, len(bad_mounts), len(mounts), len(bad_stations), len(stations)
+        all_stations = sorted(stations)
+        yield agency, len(bad_mounts), len(mounts), bad_stations, all_stations
+
+
+def _station_list_text(labels: List[str]) -> str:
+    return ", ".join(labels) if labels else "-"
 
 
 def _mount_format(mount: str) -> str:
@@ -405,11 +411,12 @@ def _caster_detail_text(outcome, index: int) -> List[str]:
         return lines
     lines.extend([
         "요약",
-        "기관 | MountPoint 미수신/전체 | 관측소 미수신/전체",
+        "기관 | MountPoint 미수신/전체 | 미수신 관측소 | 전체 관측소",
     ])
-    for agency, bad_mounts, total_mounts, bad_stations, total_stations in _agency_rows(outcome):
+    for agency, bad_mounts, total_mounts, bad_stations, all_stations in _agency_rows(outcome):
         lines.append(
-            f"{agency} | {bad_mounts}/{total_mounts} | {bad_stations}/{total_stations}"
+            f"{agency} | {bad_mounts}/{total_mounts} | "
+            f"{_station_list_text(bad_stations)} | {_station_list_text(all_stations)}"
         )
     lines.extend([
         "상세",
@@ -493,14 +500,15 @@ def build_html_report(outcomes: list, run_time: str) -> str:
             continue
 
         agency_rows = []
-        for agency, bad_mounts, total_mounts, bad_stations, total_stations in _agency_rows(outcome):
+        for agency, bad_mounts, total_mounts, bad_stations, all_stations in _agency_rows(outcome):
             agency_rows.append(
                 "<tr>"
                 f'<th scope="row" style="{left_cell_style}">{escape(agency)}</th>'
                 f'<td style="{cell_style};color:{"#b42318" if bad_mounts else "#166534"}"><strong>{bad_mounts}</strong></td>'
                 f'<td style="{cell_style}">{total_mounts}</td>'
-                f'<td style="{cell_style};color:{"#b42318" if bad_stations else "#166534"}"><strong>{bad_stations}</strong></td>'
-                f'<td style="{cell_style}">{total_stations}</td>'
+                f'<td style="{left_cell_style};color:{"#b42318" if bad_stations else "#166534"}">'
+                f'{escape(_station_list_text(bad_stations))}</td>'
+                f'<td style="{left_cell_style}">{escape(_station_list_text(all_stations))}</td>'
                 "</tr>"
             )
         sections.append(

@@ -1,55 +1,57 @@
 """CLI 진입점: NTRIP 마운트포인트 실시간 생존 판별 → 이력 DB(SQLite) 누적
 
-사용법: python liveness_main.py [옵션] [관측소 또는 마운트 ...]
+윈도우에서 사용할때는 python 우분투 리눅스에서 사용할때는 python3 으로 바꿔야함 
+
+사용법: python3 liveness_main.py [옵션] [관측소 또는 마운트 ...]
   -h, --help       → 실행 예시와 옵션 설명 표시
 
 기본 동작:
-  python liveness_main.py
+  python3 liveness_main.py
     → config.ini의 모든 캐스터를 차례로 1회 검사
       결과를 output/history.sqlite3에 누적 (미수신 시작 시각의 원천)
       엑셀은 만들지 않음
 
 엑셀:
-  python liveness_main.py --excel
+  python3 liveness_main.py --excel
     → 이력 DB와 함께 output/생존현황_<캐스터명>.xlsx에도 누적
       (누적 엑셀은 커질수록 저장이 느려지므로 필요할 때만 사용)
   기존 엑셀 이력을 DB로 옮기기: python import_excel_history.py
 
 이력 조회:
-  python liveness_main.py --db
+  python3 liveness_main.py --db
     → 검사 없이 캐스터 → 기간(시작일 ~ 종료일) → 기관(또는 전체) → 보기(전체 / 이상만) 순으로 물어
       하루면 시간별, 여러 날이면 날짜별 상태와 미수신 시작 시각을 보여줌
       시작일이 종료일보다 늦으면 경고하고 종료 (종료 코드 1)
 
 선택 실행:
-  python liveness_main.py --caster gnssdata
+  python3 liveness_main.py --caster gnssdata
     → 지정한 캐스터만 검사 (여러 번 쓰거나 쉼표로 구분 가능)
 
-  python liveness_main.py ANHN BOEN
+  python3 liveness_main.py ANHN BOEN
     → ANHN, BOEN 관측소의 마운트만 검사 (모든 캐스터에 적용)
 
-  python liveness_main.py ANHN-RTCM32
+  python3 liveness_main.py ANHN-RTCM32
     → 해당 마운트 하나만 검사
 
-  python liveness_main.py --loop 3600
+  python3 liveness_main.py --loop 3600
     → 1시간 간격으로 반복 검사
 
-  python liveness_main.py --list-mounts
+  python3 liveness_main.py --list-mounts
     → 마운트 목록만 확인 (검사·엑셀 저장·메일 없음)
 
 메일:
-  python liveness_main.py --mail
+  python3 liveness_main.py --mail
     → 검사 후 요약 메일 1통 발송 (cron 운영 형태), 첨부 없음
       config.ini [smtp] 계정으로 네이버웍스(smtp.worksmobile.com:587, STARTTLS)에서 보냄
       메일 발송에 실패하면 종료 코드 1
 
-  python liveness_main.py --mail --excel
+  python3 liveness_main.py --mail --excel
     → 엑셀도 저장하고, 이번 결과 저장에 성공한 캐스터별 엑셀을 첨부
 
-  python liveness_main.py --mail --excel --no-attachment
+  python3 liveness_main.py --mail --excel --no-attachment
     → 엑셀은 저장하되 메일 첨부는 생략
 
-  python liveness_main.py --mail-test
+  python3 liveness_main.py --mail-test
     → 검사 없이 짧은 테스트 메일만 발송 (메일 설정 확인용)
 
 프로토콜 요청 변형:
