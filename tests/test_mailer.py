@@ -327,14 +327,19 @@ class MainExitCodeTests(unittest.TestCase):
     def good(self):
         return [outcome(results=res(**{"A-RTCM32": "양호"}), excel_path="x.xlsx")]
 
-    def test_success_with_mail(self):
+    def test_success_with_mail_has_no_attachment_by_default(self):
         code, send = self.run_main(["--mail"], self.good())
         self.assertEqual(code, 0)
         send.assert_called_once()
+        self.assertFalse(send.call_args.kwargs["attach_excel"])
+
+    def test_excel_flag_attaches(self):
+        code, send = self.run_main(["--mail", "--excel"], self.good())
+        self.assertEqual(code, 0)
         self.assertTrue(send.call_args.kwargs["attach_excel"])
 
     def test_no_attachment_flag_is_forwarded_to_mailer(self):
-        code, send = self.run_main(["--mail", "--no-attachment"], self.good())
+        code, send = self.run_main(["--mail", "--excel", "--no-attachment"], self.good())
         self.assertEqual(code, 0)
         self.assertFalse(send.call_args.kwargs["attach_excel"])
 

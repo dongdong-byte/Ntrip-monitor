@@ -32,6 +32,8 @@ class ParseArgumentsTests(unittest.TestCase):
         self.assertEqual(o.mount_source, "file")
         self.assertEqual(o.protocol_mode, "all")
         self.assertEqual(o.filters, ["ANHN", "BOEN-RTCM32"])
+        self.assertFalse(o.save_excel)
+        self.assertTrue(lm.parse_arguments(["--excel"]).save_excel)
 
     def test_errors(self):
         for args in (["--caster"], ["--caster", ", ,"], ["--caster", "--mail"], ["--loop", "0"], ["--source", "x"], ["--unknown"]):
@@ -151,7 +153,14 @@ class RunCasterTests(unittest.TestCase):
 
     def run_with_mounts(self, mounts, source=lm.SOURCE_SOURCETABLE, options=None):
         with mock.patch.object(lm, "resolve_mounts", return_value=(mounts, source)):
-            return lm.run_caster(caster("gnssdata"), options or lm.Options())
+            return lm.run_caster(caster("gnssdata"), options or lm.Options(save_excel=True))
+
+    def test_default_skips_excel_but_records_history(self):
+        o = self.run_with_mounts(["M000-RTCM32", "M001-RTCM32"], options=lm.Options())
+        self.writer.write.assert_not_called()
+        self.assertIsNone(o.excel_path)
+        self.assertTrue(o.ok)
+        self.assertEqual(self.store.missing_since("gnssdata"), {"M001-RTCM32": o.check_time})
 
     def test_success(self):
         o = self.run_with_mounts(["M000-RTCM32", "M001-RTCM32"])
@@ -196,7 +205,7 @@ class RunCasterTests(unittest.TestCase):
         self.writer.write.assert_not_called()
 
     def test_filter_without_match_is_error(self):
-        o = self.run_with_mounts(["M000-RTCM32"], options=lm.Options(filters=["ZZZZ"]))
+        o = self.run_with_mounts(["M000-RTCM32"], options=lm.Options(filters=["ZZZZ"], save_excel=True))
         self.assertIn("필터", o.error)
         self.checker.check_all.assert_not_called()
 
@@ -204,7 +213,7 @@ class RunCasterTests(unittest.TestCase):
         metadata = {"M000": {"agency": "서울시"}}
         with mock.patch.object(lm, "sync_station_metadata", return_value=metadata) as sync:
             outcome = self.run_with_mounts(
-                ["M000-RTCM32", "XXXX-RTCM32"], options=lm.Options(filters=["M000"])
+                ["M000-RTCM32", "XXXX-RTCM32"], options=lm.Options(filters=["M000"], save_excel=True)
             )
         self.assertEqual(sync.call_args.args[1], ["M000-RTCM32", "XXXX-RTCM32"])
         self.assertEqual(self.checker.check_all.call_args.args[0], ["M000-RTCM32"])

@@ -1,4 +1,4 @@
-"""CLI 진입점: NTRIP 마운트포인트 실시간 생존 판별 → 캐스터별 엑셀 누적
+"""CLI 진입점: NTRIP 마운트포인트 실시간 생존 판별 → 이력 DB(SQLite) 누적
 
 사용법: python liveness_main.py [옵션] [관측소 또는 마운트 ...]
   -h, --help       → 실행 예시와 옵션 설명 표시
@@ -6,7 +6,20 @@
 기본 동작:
   python liveness_main.py
     → config.ini의 모든 캐스터를 차례로 1회 검사
-      캐스터별 마운트 목록을 검사하고 output/생존현황_<캐스터명>.xlsx에 누적
+      결과를 output/history.sqlite3에 누적 (미수신 시작 시각의 원천)
+      엑셀은 만들지 않음
+
+엑셀:
+  python liveness_main.py --excel
+    → 이력 DB와 함께 output/생존현황_<캐스터명>.xlsx에도 누적
+      (누적 엑셀은 커질수록 저장이 느려지므로 필요할 때만 사용)
+  기존 엑셀 이력을 DB로 옮기기: python import_excel_history.py
+
+이력 조회:
+  python liveness_main.py --db
+    → 검사 없이 캐스터 → 기간(시작일 ~ 종료일) → 기관(또는 전체) → 보기(전체 / 이상만) 순으로 물어
+      하루면 시간별, 여러 날이면 날짜별 상태와 미수신 시작 시각을 보여줌
+      시작일이 종료일보다 늦으면 경고하고 종료 (종료 코드 1)
 
 선택 실행:
   python liveness_main.py --caster gnssdata
@@ -26,13 +39,15 @@
 
 메일:
   python liveness_main.py --mail
-    → 검사 후 요약 메일 1통 발송 (cron 운영 형태)
+    → 검사 후 요약 메일 1통 발송 (cron 운영 형태), 첨부 없음
       config.ini [smtp] 계정으로 네이버웍스(smtp.worksmobile.com:587, STARTTLS)에서 보냄
-      이번 결과 저장에 성공한 캐스터별 엑셀을 첨부
       메일 발송에 실패하면 종료 코드 1
 
-  python liveness_main.py --mail --no-attachment
-    → 엑셀 이력을 저장하고 요약 메일의 첨부를 생략
+  python liveness_main.py --mail --excel
+    → 엑셀도 저장하고, 이번 결과 저장에 성공한 캐스터별 엑셀을 첨부
+
+  python liveness_main.py --mail --excel --no-attachment
+    → 엑셀은 저장하되 메일 첨부는 생략
 
   python liveness_main.py --mail-test
     → 검사 없이 짧은 테스트 메일만 발송 (메일 설정 확인용)
@@ -147,7 +162,9 @@ class Options:
     list_only: bool = False
     casters: List[str] = field(default_factory=list)
     filters: List[str] = field(default_factory=list)
-    attach_excel: bool = True
+    db_query: bool = False     # --db: 검사 없이 이력 DB 대화형 조회
+    save_excel: bool = False   # --excel: 누적 엑셀 저장(+메일 첨부). 기본은 이력 DB만.
+    attach_excel: bool = True  # --no-attachment로 끔. 엑셀을 저장할 때만 의미가 있다.
 
 
 @dataclass
@@ -416,6 +433,9 @@ def run_caster(caster: CasterConfig, options: Options) -> CasterOutcome:
         outcome.history_error = f"{type(exc).__name__}: {exc}"
         logger.exception(f"[{caster.name}] 이력 DB 저장 실패")
 
+    if not options.save_excel:
+        return outcome
+
     # 엑셀 저장이 실패해도 검사 결과는 outcome에 남는다.
     try:
         writer = build_writer(caster.name, outcome.station_metadata)
@@ -454,7 +474,12 @@ def log_run_summary(outcomes: List[CasterOutcome]) -> None:
             logger.error(f"[{o.name}] 검사 불가: {o.error}")
             continue
         alive = sum(1 for r in o.results.values() if r.status == "양호")
-        excel = o.excel_path if o.excel_path else f"저장 실패 ({o.excel_error})"
+        if o.excel_path:
+            excel = o.excel_path
+        elif o.excel_error:
+            excel = f"저장 실패 ({o.excel_error})"
+        else:
+            excel = "저장 안 함"
         line = (
             f"[{o.name}] 양호 {alive}/{len(o.results)} "
             f"(목록 출처: {o.mount_source}, 엑셀: {excel})"
@@ -521,6 +546,16 @@ def parse_arguments(args: list) -> Options:
 
         if arg == "--mail":
             options.send_mail = True
+            index += 1
+            continue
+
+        if arg == "--db":
+            options.db_query = True
+            index += 1
+            continue
+
+        if arg == "--excel":
+            options.save_excel = True
             index += 1
             continue
 
@@ -596,6 +631,16 @@ def main() -> None:
 
     try:
         options = parse_arguments(args)
+    except ValueError as exc:
+        logger.error(str(exc))
+        raise SystemExit(1)
+
+    if options.db_query:
+        # 검사·설정 없이 이력 DB만 조회한다.
+        import history_query
+        raise SystemExit(history_query.run_interactive(build_history_store()))
+
+    try:
         config = load_config()
         casters = select_casters(config.casters, options.casters)
     except (ValueError, ConfigError) as exc:
@@ -620,7 +665,10 @@ def main() -> None:
         outcomes = run_all(casters, options)
         mail_ok = True
         if options.send_mail:
-            mail_ok = send_mail(outcomes, config.smtp, run_time, attach_excel=options.attach_excel)
+            mail_ok = send_mail(
+                outcomes, config.smtp, run_time,
+                attach_excel=options.save_excel and options.attach_excel,
+            )
         return all(o.ok for o in outcomes) and mail_ok
 
     if options.loop_interval is None:

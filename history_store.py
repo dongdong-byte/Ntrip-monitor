@@ -15,7 +15,7 @@ import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Dict, Iterable, Optional
+from typing import Dict, Iterable, List, Optional
 
 from metadata_store import station_code as identify_station_code
 from ntrip.models import STATUS_ALIVE
@@ -44,7 +44,7 @@ MISSING_SINCE_SQL = """
 WITH last_ok AS (
     SELECT mount, MAX(check_time) AS t
     FROM check_history
-    WHERE caster = ? AND status = ?
+    WHERE caster = ? AND status = ? AND check_time <= ?
     GROUP BY mount
 )
 SELECT h.mount, MIN(h.check_time)
@@ -52,9 +52,14 @@ FROM check_history AS h
 LEFT JOIN last_ok AS l ON l.mount = h.mount
 WHERE h.caster = ?
   AND h.status != ?
+  AND h.check_time <= ?
   AND h.check_time > COALESCE(l.t, '')
 GROUP BY h.mount
 """
+
+# 조회 화면에서 소속이 비어 있는 행과 엑셀의 '소속미확인'을 같은 기관으로 본다.
+UNKNOWN_AGENCY = "소속미확인"
+AGENCY_EXPR = f"CASE WHEN agency = '' THEN '{UNKNOWN_AGENCY}' ELSE agency END"
 
 
 class HistoryStore:
@@ -107,16 +112,62 @@ class HistoryStore:
             )
             return conn.total_changes - before
 
-    def missing_since(self, caster: str, mounts: Optional[Iterable[str]] = None) -> Dict[str, str]:
-        """마운트별 미수신 시작 시각. 마지막 검사가 양호인 마운트는 결과에 없다."""
+    def missing_since(
+        self,
+        caster: str,
+        mounts: Optional[Iterable[str]] = None,
+        until: str = "9999",
+    ) -> Dict[str, str]:
+        """마운트별 미수신 시작 시각. 마지막 검사가 양호인 마운트는 결과에 없다.
+
+        until을 주면 그 시각(포함)까지의 이력만 보고 계산한다. 과거 날짜 조회용.
+        """
+        params = (caster, STATUS_ALIVE, until, caster, STATUS_ALIVE, until)
         with closing(self._connect()) as conn:
-            found = dict(conn.execute(
-                MISSING_SINCE_SQL, (caster, STATUS_ALIVE, caster, STATUS_ALIVE)
-            ).fetchall())
+            found = dict(conn.execute(MISSING_SINCE_SQL, params).fetchall())
         if mounts is None:
             return found
         wanted = set(mounts)
         return {m: t for m, t in found.items() if m in wanted}
+
+    # ── 조회 화면용 ──
+    def _query(self, sql: str, params: tuple = ()) -> list:
+        if not self.db_path.exists():
+            return []
+        with closing(self._connect()) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    def casters(self) -> List[str]:
+        return [r[0] for r in self._query(
+            "SELECT DISTINCT caster FROM check_history ORDER BY caster")]
+
+    def dates(self, caster: str) -> List[str]:
+        """검사 기록이 있는 날짜, 최신순."""
+        return [r[0] for r in self._query(
+            "SELECT DISTINCT substr(check_time, 1, 10) AS d FROM check_history "
+            "WHERE caster = ? ORDER BY d DESC", (caster,))]
+
+    def agencies(self, caster: str, start: str, end: str) -> List[str]:
+        """start~end 날짜(YYYY-MM-DD, 양끝 포함)에 기록이 있는 기관."""
+        return [r[0] for r in self._query(
+            f"SELECT DISTINCT {AGENCY_EXPR} AS a FROM check_history "
+            "WHERE caster = ? AND check_time >= ? AND check_time <= ? ORDER BY a",
+            (caster, start, f"{end} 23:59"))]
+
+    def period_rows(
+        self, caster: str, start: str, end: str, agency: Optional[str] = None
+    ) -> List[tuple]:
+        """start~end 날짜(양끝 포함)의 (check_time, agency, station_name, station_code, mount, status)."""
+        sql = (
+            f"SELECT check_time, {AGENCY_EXPR}, station_name, station_code, mount, status "
+            "FROM check_history WHERE caster = ? AND check_time >= ? AND check_time <= ?"
+        )
+        params = [caster, start, f"{end} 23:59"]
+        if agency:
+            sql += f" AND {AGENCY_EXPR} = ?"
+            params.append(agency)
+        sql += " ORDER BY 2, mount, check_time"
+        return self._query(sql, tuple(params))
 
 
 def record_and_fill_missing_since(store: HistoryStore, caster: str, check_time: str,
