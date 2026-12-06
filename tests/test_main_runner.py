@@ -136,9 +136,13 @@ class RunCasterTests(unittest.TestCase):
         self.checker = mock.Mock()
         self.checker.check_all.return_value = results("양호", "무데이터")
         self.writer = mock.Mock(output_path="out/생존현황_gnssdata.xlsx")
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = lm.history_store.HistoryStore(Path(self.temp.name) / "h.sqlite3")
         patches = [
             mock.patch.object(lm, "build_checker", return_value=self.checker),
             mock.patch.object(lm, "build_writer", return_value=self.writer),
+            mock.patch.object(lm, "build_history_store", return_value=self.store),
             mock.patch.object(lm, "sync_station_metadata", return_value={}),
         ]
         for p in patches:
@@ -154,6 +158,19 @@ class RunCasterTests(unittest.TestCase):
         self.assertTrue(o.ok)
         self.assertEqual(o.excel_path, "out/생존현황_gnssdata.xlsx")
         self.assertEqual(len(o.results), 2)
+
+    def test_missing_since_filled_from_history(self):
+        o = self.run_with_mounts(["M000-RTCM32", "M001-RTCM32"])
+        self.assertEqual(o.results["M000-RTCM32"].missing_since, "")
+        self.assertEqual(o.results["M001-RTCM32"].missing_since, o.check_time)
+        self.assertEqual(o.history_error, "")
+
+    def test_history_failure_keeps_excel_and_results(self):
+        with mock.patch.object(lm, "build_history_store", side_effect=OSError("db locked")):
+            o = self.run_with_mounts(["M000-RTCM32", "M001-RTCM32"])
+        self.assertIn("db locked", o.history_error)
+        self.assertEqual(o.excel_path, "out/생존현황_gnssdata.xlsx")
+        self.assertTrue(o.ok)
 
     def test_excel_failure_keeps_results(self):
         self.writer.write.side_effect = PermissionError("파일이 열려 있음")

@@ -73,6 +73,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import history_store
 import metadata_store
 import mount_cache
 from config_loader import CasterConfig, ConfigError, SmtpConfig, load_config
@@ -119,6 +120,8 @@ LIVENESS_CONFIG = {
     "OUTPUT_DIR": str(BASE_DIR / "output"),
     # 캐스터별 누적 엑셀 파일명
     "OUTPUT_FILE_TEMPLATE": "생존현황_{caster}.xlsx",
+    # 모든 캐스터의 검사 이력 SQLite (미수신 시작 시각의 원천). 로컬 디스크에 둔다.
+    "HISTORY_DB": str(BASE_DIR / "output" / "history.sqlite3"),
 
     # 메일: 계정·수신자는 config.ini [smtp], 서버는 config_loader의 고정값
     # (smtp.worksmobile.com:587, STARTTLS). 기본 발송에는 엑셀을 첨부한다.
@@ -162,6 +165,7 @@ class CasterOutcome:
     excel_path: Optional[str] = None   # 이번 결과 저장에 성공한 파일만
     error: str = ""                    # 검사 불가 사유
     excel_error: str = ""              # 엑셀 저장 실패 사유
+    history_error: str = ""            # 이력 DB 저장 실패 사유 (병행 운영 중이라 ok에는 반영 안 함)
     available_mounts: List[str] = field(default_factory=list)  # 필터 적용 전 목록
     station_metadata: Dict[str, dict] = field(default_factory=dict)
 
@@ -208,6 +212,10 @@ def build_writer(caster_name: str, station_metadata: dict) -> LivenessExcelWrite
         station_metadata=station_metadata,
         caster_name=caster_name,
     )
+
+
+def build_history_store() -> history_store.HistoryStore:
+    return history_store.HistoryStore(LIVENESS_CONFIG["HISTORY_DB"])
 
 
 def build_mailer(smtp: SmtpConfig) -> LivenessMailer:
@@ -398,6 +406,16 @@ def run_caster(caster: CasterConfig, options: Options) -> CasterOutcome:
     outcome.results = results
     outcome.check_time = datetime.now().strftime("%Y-%m-%d %H:%M")
 
+    # 이력 DB 저장 + 미수신 시작 시각 계산. 실패해도 검사·엑셀·메일은 계속한다.
+    try:
+        history_store.record_and_fill_missing_since(
+            build_history_store(), caster.name, outcome.check_time,
+            results, outcome.station_metadata,
+        )
+    except Exception as exc:  # noqa: BLE001 — DB 장애가 점검을 막지 않게 한다
+        outcome.history_error = f"{type(exc).__name__}: {exc}"
+        logger.exception(f"[{caster.name}] 이력 DB 저장 실패")
+
     # 엑셀 저장이 실패해도 검사 결과는 outcome에 남는다.
     try:
         writer = build_writer(caster.name, outcome.station_metadata)
@@ -445,6 +463,8 @@ def log_run_summary(outcomes: List[CasterOutcome]) -> None:
             logger.warning(line)
         else:
             logger.info(line)
+        if o.history_error:
+            logger.warning(f"[{o.name}] 이력 DB 저장 실패: {o.history_error}")
 
 
 def send_mail(

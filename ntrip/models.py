@@ -89,3 +89,5 @@ class MountResult:
     duration_seconds: float = 0.0
     attempts: int = 1
     version_attempts: List[VersionAttempt] = field(default_factory=list)
+    # 이력 DB에서 계산한 미수신 시작 시각 ('YYYY-MM-DD HH:MM'). 양호면 빈 값.
+    missing_since: str = ""
