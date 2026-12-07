@@ -46,7 +46,7 @@
 - 이 설명서는 윈도우 개발 폴더의 `V2/NTRIP_프로그램_설명서.md`에 보관합니다.
 - 운영 호스트는 `192.168.0.6`, 운영 계정은 `valuespace`입니다. 환경은 Ubuntu 26.04 LTS, `/usr/bin/python3`, `openpyxl 3.1.5`입니다.
 - 소스와 설정은 `/opt/SW/NtripMoniter/`에 있습니다. Git 저장소는 윈도우 개발 폴더의 `V2`에서 관리합니다.
-- `/opt/SW/NtripMoniter/liveness_main.py`는 실행 진입점입니다. `ntrip/`은 접속 및 수신 판정, `liveness_excel_writer.py`는 엑셀 저장, `mail_report.py`는 메일 내용 작성, `liveness_mailer.py`는 메일 발송, `mail_preview.py`는 발송 전 미리보기를 담당합니다.
+- `/opt/SW/NtripMoniter/liveness_main.py`는 실행 진입점입니다. `ntrip/`은 접속 및 수신 판정, `liveness_excel_writer.py`는 엑셀 저장, `mail_report.py`는 메일 내용 작성, `mail_style.css`는 메일 글자 크기·색, `mail_style.py`는 그 CSS를 메일 태그에 적용, `liveness_mailer.py`는 메일 발송, `mail_preview.py`는 발송 전 미리보기를 담당합니다.
 - `/opt/SW/NtripMoniter/config.ini`에는 `[smtp]`의 발신 계정, 외부 앱 비밀번호, 수신자와 각 `[caster:이름]`의 주소, 포트, 계정을 설정합니다. 작성 형식은 같은 폴더의 `config.example.ini`를 참고합니다. 운영 설정 파일은 `chmod 600 config.ini`로 보호합니다.
 - `/opt/SW/NtripMoniter/metadata/`에는 캐스터별 관측소 JSON, `/opt/SW/NtripMoniter/mounts/`에는 캐스터별 검사 목록이 있습니다.
 - `/opt/SW/NtripMoniter/output/생존현황_<캐스터명>.xlsx`에 시간별 결과를 누적합니다. `liveness.log`는 프로그램 로그이고 `cron.log`는 예약 실행의 표준 출력과 오류를 기록합니다.

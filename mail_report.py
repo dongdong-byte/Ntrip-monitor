@@ -15,14 +15,18 @@ outcomes 항목은 liveness_main.CasterOutcome과 같은 속성을 가진다:
   available_mounts, station_metadata
 """
 
+import logging
 import re
 from collections import defaultdict
 from datetime import datetime
 from html import escape
 from typing import List, Tuple
 
+import mail_style
 from liveness_checker import STATUS_ALIVE
 from metadata_store import station_code
+
+logger = logging.getLogger("gnss_crawler")
 
 SUBJECT_PREFIX = "[NTRIP Caster 점검 현황]"
 CASTER_DISPLAY_NAMES = {
@@ -306,123 +310,112 @@ def _caster_detail_text(outcome, index: int) -> List[str]:
     return lines
 
 
-def build_html_report(outcomes: list, run_time: str) -> str:
-    """대표 요청안의 요약/캐스터별 상세 표를 HTML 메일로 만든다."""
-    table_style = (
-        "border-collapse:collapse;width:100%;font-size:13px;"
-        "margin:8px 0 24px 0"
-    )
-    head_style = (
-        "padding:7px 6px;border:1px solid #9ca3af;text-align:center;"
-        "background:#eef2f7;color:#172b45;word-break:keep-all"
-    )
-    cell_style = (
-        "padding:7px 6px;border:1px solid #cbd5e1;text-align:center;"
-        "vertical-align:middle"
-    )
-    left_cell_style = cell_style + ";text-align:left;word-break:keep-all"
+def _cell(text, *classes, tag: str = "td", attrs: str = "") -> str:
+    """표 칸 1개. text는 이미 escape된 HTML이어야 한다."""
+    return f'<{tag}{attrs} class="{" ".join(classes)}">{text}</{tag}>'
 
+
+def _head(text: str, attrs: str = "") -> str:
+    return f'<th{attrs} class="head">{text}</th>'
+
+
+def _status_class(is_bad) -> str:
+    return "bad" if is_bad else "good"
+
+
+def build_html_report(outcomes: list, run_time: str) -> str:
+    """대표 요청안의 요약/캐스터별 상세 표를 HTML 메일로 만든다.
+
+    HTML은 class로 작성하고, 마지막에 mail_style.css 규칙을 style=""로 옮겨 넣는다.
+    """
     overview_rows = []
     for outcome in outcomes:
         total = len(outcome.results) if not outcome.error else 0
         alive = sum(r.status == STATUS_ALIVE for r in outcome.results.values())
         missing = total - alive
-        missing_color = "#b42318" if missing else "#166534"
         overview_rows.append(
             "<tr>"
-            f'<th scope="row" style="{left_cell_style}">{escape(_caster_display_name(outcome.name))}</th>'
-            f'<td style="{cell_style};color:{missing_color}"><strong>{missing}</strong></td>'
-            f'<td style="{cell_style}">{escape(_missing_since(outcome))}</td>'
-            f'<td style="{cell_style}">{total or "-"}</td>'
-            f'<td style="{cell_style}">{escape(_client_value(outcome, "client_count"))}</td>'
-            f'<td style="{cell_style}">{escape(_client_value(outcome, "previous_client_count"))}</td>'
-            "</tr>"
+            + _cell(escape(_caster_display_name(outcome.name)), "cell", "left",
+                    tag="th", attrs=' scope="row"')
+            + _cell(f"<strong>{missing}</strong>", "cell", _status_class(missing))
+            + _cell(escape(_missing_since(outcome)), "cell")
+            + _cell(str(total or "-"), "cell")
+            + _cell(escape(_client_value(outcome, "client_count")), "cell")
+            + _cell(escape(_client_value(outcome, "previous_client_count")), "cell")
+            + "</tr>"
         )
 
     overview = (
-        f'<table width="100%" style="{table_style}">'
-        "<thead><tr>"
-        f'<th rowspan="2" style="{head_style}">Caster</th>'
-        f'<th colspan="3" style="{head_style}">Source (Mount Point)</th>'
-        f'<th colspan="2" style="{head_style}">Client</th>'
-        "</tr><tr>"
-        f'<th style="{head_style}">미수신</th>'
-        f'<th style="{head_style}">미수신 시작</th>'
-        f'<th style="{head_style}">전체</th>'
-        f'<th style="{head_style}">현재 접속수</th>'
-        f'<th style="{head_style}">어제 동시간 접속수</th>'
-        "</tr></thead><tbody>"
-        f"{''.join(overview_rows)}</tbody></table>"
+        '<table width="100%"><thead><tr>'
+        + _head("Caster", ' rowspan="2"')
+        + _head("Source (Mount Point)", ' colspan="3"')
+        + _head("Client", ' colspan="2"')
+        + "</tr><tr>"
+        + _head("미수신") + _head("미수신 시작") + _head("전체")
+        + _head("현재 접속수") + _head("어제 동시간 접속수")
+        + f"</tr></thead><tbody>{''.join(overview_rows)}</tbody></table>"
     )
 
     sections = []
     for index, outcome in enumerate(outcomes, 1):
         display_name = escape(_caster_display_name(outcome.name))
-        sections.append(
-            f'<h2 style="font-size:18px;margin:28px 0 8px">{index}. {display_name}</h2>'
-        )
+        sections.append(f"<h3>{index}. {display_name}</h3>")
         if outcome.error or not outcome.results:
             reason = escape(outcome.error or "판별 결과 없음")
-            sections.append(f'<p style="color:#b42318">검사 불가 · {reason}</p>')
+            sections.append(f'<p class="bad">검사 불가 · {reason}</p>')
             continue
 
         agency_rows = []
         for agency, bad_mounts, total_mounts, bad_stations, all_stations in _agency_rows(outcome):
             agency_rows.append(
                 "<tr>"
-                f'<th scope="row" style="{left_cell_style}">{escape(agency)}</th>'
-                f'<td style="{cell_style};color:{"#b42318" if bad_mounts else "#166534"}"><strong>{bad_mounts}</strong></td>'
-                f'<td style="{cell_style}">{total_mounts}</td>'
-                f'<td style="{left_cell_style};color:{"#b42318" if bad_stations else "#166534"}">'
-                f'{escape(_station_list_text(bad_stations))}</td>'
-                f'<td style="{left_cell_style}">{escape(_station_list_text(all_stations))}</td>'
-                "</tr>"
+                + _cell(escape(agency), "cell", "left", tag="th", attrs=' scope="row"')
+                + _cell(f"<strong>{bad_mounts}</strong>", "cell", _status_class(bad_mounts))
+                + _cell(str(total_mounts), "cell")
+                + _cell(escape(_station_list_text(bad_stations)),
+                        "cell", "left", _status_class(bad_stations))
+                + _cell(escape(_station_list_text(all_stations)), "cell", "left")
+                + "</tr>"
             )
         sections.append(
-            '<h3 style="font-size:15px;margin:8px 0">요약</h3>'
-            f'<table width="100%" style="{table_style}"><thead><tr>'
-            f'<th rowspan="2" style="{head_style}">기관</th>'
-            f'<th colspan="2" style="{head_style}">MountPoint</th>'
-            f'<th colspan="2" style="{head_style}">관측소</th>'
-            '</tr><tr>'
-            f'<th style="{head_style}">미수신</th><th style="{head_style}">전체</th>'
-            f'<th style="{head_style}">미수신</th><th style="{head_style}">전체</th>'
-            f"</tr></thead><tbody>{''.join(agency_rows)}</tbody></table>"
+            "<h4>요약</h4>"
+            '<table width="100%"><thead><tr>'
+            + _head("기관", ' rowspan="2"')
+            + _head("MountPoint", ' colspan="2"')
+            + _head("관측소", ' colspan="2"')
+            + "</tr><tr>"
+            + _head("미수신") + _head("전체") + _head("미수신") + _head("전체")
+            + f"</tr></thead><tbody>{''.join(agency_rows)}</tbody></table>"
         )
 
         detail_rows = []
         for row in _problem_station_rows(outcome):
-            marks = []
-            for mark in row["marks"]:
-                color = {"O": "#166534", "X": "#b42318"}.get(mark, "#64748b")
-                marks.append(
-                    f'<td style="{cell_style};color:{color}"><strong>{mark}</strong></td>'
-                )
+            marks = "".join(
+                _cell(f"<strong>{mark}</strong>", "cell",
+                      {"O": "good", "X": "bad"}.get(mark, "muted"))
+                for mark in row["marks"]
+            )
             detail_rows.append(
                 "<tr>"
-                f'<th scope="row" style="{left_cell_style}">{escape(row["station_name"])}</th>'
-                f'<td style="{cell_style}">{escape(row["code"])}</td>'
-                f"{''.join(marks)}"
-                f'<td style="{cell_style};white-space:nowrap">{escape(row["missing_since"])}</td>'
-                f'<td style="{left_cell_style}">{escape(row["agency"])}</td>'
-                "</tr>"
+                + _cell(escape(row["station_name"]), "cell", "left", tag="th", attrs=' scope="row"')
+                + _cell(escape(row["code"]), "cell")
+                + marks
+                + _cell(escape(row["missing_since"]), "cell", "nowrap")
+                + _cell(escape(row["agency"]), "cell", "left")
+                + "</tr>"
             )
         if not detail_rows:
             detail_rows.append(
-                f'<tr><td colspan="8" style="{cell_style};color:#166534">미수신 관측소 없음</td></tr>'
+                "<tr>" + _cell("미수신 관측소 없음", "cell", "good", attrs=' colspan="8"') + "</tr>"
             )
         sections.append(
-            '<h3 style="font-size:15px;margin:8px 0">상세</h3>'
-            f'<table width="100%" style="{table_style}"><thead><tr>'
-            f'<th style="{head_style}">관측소</th>'
-            f'<th style="{head_style}">관측소 코드</th>'
-            f'<th style="{head_style}">RTCM<br>2.3</th>'
-            f'<th style="{head_style}">RTCM<br>3.1 / 3.0</th>'
-            f'<th style="{head_style}">RTCM<br>3.2</th>'
-            f'<th style="{head_style}">BINEX</th>'
-            f'<th style="{head_style}">미수신 시작시간</th>'
-            f'<th style="{head_style}">수신기관</th>'
-            f"</tr></thead><tbody>{''.join(detail_rows)}</tbody></table>"
+            "<h4>상세</h4>"
+            '<table width="100%"><thead><tr>'
+            + _head("관측소") + _head("관측소 코드")
+            + _head("RTCM<br>2.3") + _head("RTCM<br>3.1 / 3.0")
+            + _head("RTCM<br>3.2") + _head("BINEX")
+            + _head("미수신 시작시간") + _head("수신기관")
+            + f"</tr></thead><tbody>{''.join(detail_rows)}</tbody></table>"
         )
 
         unknown = _unknown_mounts(outcome)
@@ -430,29 +423,36 @@ def build_html_report(outcomes: list, run_time: str) -> str:
             items = ", ".join(
                 escape(item) for item in _unknown_mount_lines(outcome.results, unknown)
             )
-            sections.append(
-                f'<p style="font-size:13px"><strong>소속 미확인 :</strong> {items}</p>'
-            )
+            sections.append(f"<p><strong>소속 미확인 :</strong> {items}</p>")
 
     notices = collect_notices(outcomes)
     notice_section = ""
     if notices:
         items = "".join(f"<li>{escape(notice)}</li>" for notice in notices)
         notice_section = (
-            '<h2 style="font-size:16px;color:#9a3412;margin:22px 0 6px">※ 확인 필요</h2>'
-            f'<ul style="margin-top:0">{items}</ul>'
+            '<h2 class="notice-title">※ 확인 필요</h2>'
+            f"<ul>{items}</ul>"
         )
 
-    return (
-        '<div lang="ko" style="font-family:Arial,\'Malgun Gothic\',sans-serif;'
-        'color:#172b45;line-height:1.5">'
-        '<h1 style="font-size:22px;margin:0 0 8px">NTRIP Caster 점검 현황</h1>'
-        f'<p style="margin:0 0 18px"><strong>※ 점검 실행시각 :</strong> '
-        f'{escape(_display_time(run_time))}</p>'
-        '<h2 style="font-size:16px;margin:0 0 6px">※ 요약</h2>'
+    html = (
+        '<div lang="ko" class="mail">'
+        "<h1>NTRIP Caster 점검 현황</h1>"
+        '<p class="run-time"><strong>※ 점검 실행시각 :</strong> '
+        f"{escape(_display_time(run_time))}</p>"
+        '<h2 class="first">※ 요약</h2>'
         f"{overview}{notice_section}"
-        '<h2 style="font-size:17px;margin:28px 0 4px">※ Caster별 Source 미수신 현황</h2>'
+        "<h2>※ Caster별 Source 미수신 현황</h2>"
         f"{''.join(sections)}"
-        '<p style="font-size:12px;color:#64748b;margin-top:28px">'
-        '※ 본 메일은 NTRIP 생존 검사 프로그램에서 자동 발송되었습니다.</p></div>'
+        '<p class="footer">※ 본 메일은 NTRIP 생존 검사 프로그램에서 자동 발송되었습니다.</p></div>'
     )
+    return _apply_style(html)
+
+
+def _apply_style(html: str) -> str:
+    """mail_style.css를 인라인한다. CSS를 못 읽어도 메일은 (스타일 없이) 보낸다."""
+    try:
+        sheet = mail_style.load_stylesheet()
+    except (OSError, UnicodeError, ValueError) as exc:
+        logger.error(f"메일 스타일(mail_style.css) 적용 실패, 스타일 없이 작성: {exc}")
+        sheet = mail_style.StyleSheet({}, [])
+    return mail_style.inline_css(html, sheet)
