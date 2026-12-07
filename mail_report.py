@@ -30,7 +30,7 @@ logger = logging.getLogger("gnss_crawler")
 
 SUBJECT_PREFIX = "[NTRIP Caster 점검 현황]"
 CASTER_DISPLAY_NAMES = {
-    "gnssdata": "GNSSdata 데이터 통합 센터",
+    "gnssdata": "GNSS 데이터 통합 센터",
     "seoul": "서울시",
     "nmpnt": "국립해양측위정보원",
 }
