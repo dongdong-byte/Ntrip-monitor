@@ -69,6 +69,35 @@ class ConfigLoaderTests(unittest.TestCase):
             with self.subTest(path_type=path.name), self.assertRaises(ConfigError):
                 load_config(path)
 
+    def test_load_settings_default_to_none(self):
+        caster = self.read(VALID).casters[0]
+        self.assertIsNone(caster.max_workers)
+        self.assertIsNone(caster.interval)
+        self.assertIsNone(caster.retry)
+
+    def test_load_settings_parsed_per_caster(self):
+        content = VALID + (
+            "[caster:nmpnt]\nhost = nmpnt.example\nport = 2101\nuser = u\npassword = p\n"
+            "max_workers = 1\ninterval = 0.5\nretry = 0\n"
+        )
+        gnssdata, nmpnt = self.read(content).casters
+        self.assertIsNone(gnssdata.max_workers)
+        self.assertEqual((nmpnt.max_workers, nmpnt.interval, nmpnt.retry), (1, 0.5, 0))
+
+    def test_empty_load_setting_means_default(self):
+        caster = self.read(VALID + "max_workers =\n").casters[0]
+        self.assertIsNone(caster.max_workers)
+
+    def test_invalid_load_settings_rejected(self):
+        for line in [
+            "max_workers = 0", "max_workers = 51", "max_workers = 1.5", "max_workers = abc",
+            "interval = -1", "interval = 11", "interval = nan", "interval = x",
+            "retry = 4", "retry = -1", "retry = 1.0",
+            "workers = 1",
+        ]:
+            with self.subTest(line=line), self.assertRaises(ConfigError):
+                self.read(VALID + line + "\n")
+
     def test_invalid_port_duplicate_caster_and_placeholder(self):
         for content in [
             VALID.replace("port = 2101", "port = 70000"),

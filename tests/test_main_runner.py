@@ -272,5 +272,39 @@ class StatusMeaningTests(unittest.TestCase):
         self.assertNotIn(503, policy.RETRYABLE_HTTP_CODES)
 
 
+class LoadSettingsTests(unittest.TestCase):
+    """캐스터별 max_workers / interval / retry 적용."""
+
+    def test_defaults_when_not_set(self):
+        checker = lm.build_checker(caster("gnssdata"))
+        self.assertEqual(checker.max_workers, lm.LIVENESS_CONFIG["MAX_WORKERS"])
+        self.assertEqual(checker.retry_count, lm.LIVENESS_CONFIG["RETRY_COUNT"])
+        self.assertEqual(checker.connect_interval, lm.LIVENESS_CONFIG["CONNECT_INTERVAL"])
+
+    def test_caster_values_override_defaults(self):
+        nmpnt = CasterConfig(
+            name="nmpnt", host="nmpnt.example", port=2101, user="u", password="p",
+            max_workers=1, interval=0.5, retry=0,
+        )
+        checker = lm.build_checker(nmpnt)
+        self.assertEqual((checker.max_workers, checker.connect_interval, checker.retry_count), (1, 0.5, 0))
+
+    def test_interval_spaces_connection_starts(self):
+        from ntrip.checker import NtripLivenessChecker
+        checker = NtripLivenessChecker("h.example", 2101, connect_interval=0.5)
+        with mock.patch("ntrip.checker.time.monotonic", return_value=100.0), \
+                mock.patch("ntrip.checker.time.sleep") as sleep:
+            for _ in range(3):
+                checker._wait_connect_slot()
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.5, 1.0])
+
+    def test_zero_interval_never_sleeps(self):
+        from ntrip.checker import NtripLivenessChecker
+        checker = NtripLivenessChecker("h.example", 2101)
+        with mock.patch("ntrip.checker.time.sleep") as sleep:
+            checker._wait_connect_slot()
+        sleep.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

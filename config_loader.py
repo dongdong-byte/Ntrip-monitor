@@ -15,6 +15,10 @@ ini 형식:
     port = 2101
     user = (NTRIP 계정)
     password = (NTRIP 비밀번호)
+    ; 아래 세 항목은 선택. 생략하면 코드 기본값을 쓴다.
+    max_workers = 1
+    interval = 0.5
+    retry = 0
 
 단독 실행으로 설정 파일을 점검할 수 있다. 비밀번호는 출력하지 않는다.
     python config_loader.py              → 같은 폴더의 config.ini 점검
@@ -30,7 +34,7 @@ import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 logger = logging.getLogger("gnss_crawler")
 
@@ -47,6 +51,13 @@ CASTER_PREFIX = "caster:"
 
 SMTP_KEYS = ("user", "password", "mail_to")
 CASTER_KEYS = ("host", "port", "user", "password")
+# 캐스터별 접속 부하 조절. 생략하면 코드 기본값(liveness_main.LIVENESS_CONFIG)을 쓴다.
+CASTER_OPTIONAL_KEYS = ("max_workers", "interval", "retry")
+
+# 선택 항목의 허용 범위
+MAX_WORKERS_RANGE = (1, 50)
+INTERVAL_RANGE = (0.0, 10.0)
+RETRY_RANGE = (0, 3)
 
 # config.example.ini의 자리표시 값. 그대로 남아 있으면 미입력으로 본다.
 PLACEHOLDER_RE = re.compile(r"^\*+$|^\(.*\)$")
@@ -75,6 +86,10 @@ class CasterConfig:
     port: int
     user: str
     password: str = field(repr=False)
+    # None이면 코드 기본값을 쓴다.
+    max_workers: Optional[int] = None
+    interval: Optional[float] = None
+    retry: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -150,17 +165,28 @@ def _check_sections(parser: configparser.ConfigParser) -> None:
 
 
 def _read_section(
-    parser: configparser.ConfigParser, section: str, keys: tuple
+    parser: configparser.ConfigParser,
+    section: str,
+    keys: tuple,
+    optional_keys: tuple = (),
 ) -> dict:
-    """필수 키가 모두 채워졌는지, 모르는 키가 없는지 확인한다."""
+    """필수 키가 모두 채워졌는지, 모르는 키가 없는지 확인한다.
+
+    선택 키는 있으면 앞뒤 공백만 지우고, 없으면 결과에 넣지 않는다.
+    """
     values = dict(parser.items(section))
 
-    unknown = sorted(set(values) - set(keys))
+    allowed = keys + optional_keys
+    unknown = sorted(set(values) - set(allowed))
     if unknown:
         raise ConfigError(
             f"[{section}]에 알 수 없는 항목: {', '.join(unknown)}\n"
-            f"  사용 가능한 항목: {', '.join(keys)}"
+            f"  사용 가능한 항목: {', '.join(allowed)}"
         )
+
+    for key in optional_keys:
+        if key in values:
+            values[key] = values[key].strip()
 
     missing = []
     for key in keys:
@@ -221,7 +247,7 @@ def _parse_casters(parser: configparser.ConfigParser) -> List[CasterConfig]:
                 "(파일명에 쓰이기 때문입니다)"
             )
 
-        values = _read_section(parser, section, CASTER_KEYS)
+        values = _read_section(parser, section, CASTER_KEYS, CASTER_OPTIONAL_KEYS)
         if not _looks_like_host(values["host"]):
             raise ConfigError(
                 f"[{section}] host는 도메인 또는 IP 주소여야 합니다. "
@@ -244,6 +270,13 @@ def _parse_casters(parser: configparser.ConfigParser) -> List[CasterConfig]:
                 port=port,
                 user=values["user"],
                 password=values["password"],
+                max_workers=_optional_number(
+                    values, section, "max_workers", int, MAX_WORKERS_RANGE
+                ),
+                interval=_optional_number(
+                    values, section, "interval", float, INTERVAL_RANGE
+                ),
+                retry=_optional_number(values, section, "retry", int, RETRY_RANGE),
             )
         )
 
@@ -262,6 +295,22 @@ def _parse_casters(parser: configparser.ConfigParser) -> List[CasterConfig]:
         )
 
     return casters
+
+
+def _optional_number(values: dict, section: str, key: str, kind, bounds):
+    """선택 숫자 항목. 없거나 비어 있으면 None, 형식·범위가 틀리면 ConfigError."""
+    raw = values.get(key, "")
+    if not raw:
+        return None
+    kind_name = "정수" if kind is int else "숫자"
+    try:
+        number = kind(raw)
+    except ValueError:
+        raise ConfigError(f"[{section}] {key}는 {kind_name}여야 합니다: {raw}") from None
+    low, high = bounds
+    if not low <= number <= high:
+        raise ConfigError(f"[{section}] {key} 범위 오류: {raw} (허용 {low} ~ {high})")
+    return number
 
 
 def _looks_like_email(value: str) -> bool:
@@ -315,9 +364,21 @@ def _describe(config: AppConfig) -> List[str]:
     for caster in config.casters:
         lines.append(
             f"  - {caster.name}: {caster.host}:{caster.port}, "
-            f"계정 {caster.user}, 비밀번호 설정됨"
+            f"계정 {caster.user}, 비밀번호 설정됨, {_describe_load(caster)}"
         )
     return lines
+
+
+def _describe_load(caster: CasterConfig) -> str:
+    """접속 부하 설정. 생략한 항목은 '기본값'으로 표시한다."""
+    def show(value, unit=""):
+        return "기본값" if value is None else f"{value}{unit}"
+
+    return (
+        f"동시 접속 {show(caster.max_workers)}, "
+        f"간격 {show(caster.interval, '초')}, "
+        f"재시도 {show(caster.retry, '회')}"
+    )
 
 
 def main() -> int:

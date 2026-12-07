@@ -115,8 +115,11 @@ LIVENESS_CONFIG = {
     "CONNECT_TIMEOUT": 10.0,
     "DATA_TIMEOUT": 10.0,
 
-    # 운영 캐스터 부하를 고려해 처음에는 낮게 시작합니다.
+    # 접속 부하 기본값. config.ini [caster:이름]의 max_workers / interval / retry가
+    # 있으면 그 캐스터만 그 값을 쓴다. (nmpnt는 동시 1, 간격 0.5초, 재시도 0 권장)
     "MAX_WORKERS": 15,
+    "CONNECT_INTERVAL": 0.0,
+    "RETRY_COUNT": 1,
 
     # 마운트 목록 출처: auto / caster / file
     # auto: Sourcetable 우선, 실패하면 보조 목록(mounts/<캐스터명>.txt)
@@ -219,7 +222,14 @@ def setup_logging() -> None:
 def build_checker(
     caster: CasterConfig, protocol_mode: Optional[str] = None
 ) -> NtripLivenessChecker:
-    """config.ini의 캐스터 설정으로 NTRIP 검사기를 생성합니다."""
+    """config.ini의 캐스터 설정으로 NTRIP 검사기를 생성합니다.
+
+    max_workers / interval / retry는 ini에 적은 캐스터만 그 값을 쓰고,
+    생략한 항목은 LIVENESS_CONFIG 기본값을 쓴다.
+    """
+    def pick(value, default_key):
+        return LIVENESS_CONFIG[default_key] if value is None else value
+
     return NtripLivenessChecker(
         host=caster.host,
         port=caster.port,
@@ -227,7 +237,9 @@ def build_checker(
         password=caster.password,
         connect_timeout=LIVENESS_CONFIG["CONNECT_TIMEOUT"],
         data_timeout=LIVENESS_CONFIG["DATA_TIMEOUT"],
-        max_workers=LIVENESS_CONFIG["MAX_WORKERS"],
+        max_workers=pick(caster.max_workers, "MAX_WORKERS"),
+        retry_count=pick(caster.retry, "RETRY_COUNT"),
+        connect_interval=pick(caster.interval, "CONNECT_INTERVAL"),
         protocol_mode=protocol_mode or LIVENESS_CONFIG["PROTOCOL_MODE"],
     )
 

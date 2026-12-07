@@ -7,6 +7,7 @@
 
 import logging
 import socket
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -56,6 +57,7 @@ class NtripLivenessChecker:
         min_data_bytes: int = 100,
         retry_count: int = 1,
         retry_delay: float = 1.0,
+        connect_interval: float = 0.0,
     ):
         self.host = host
         self.port = port
@@ -65,6 +67,11 @@ class NtripLivenessChecker:
         self.protocol_mode = ProtocolMode(protocol_mode)
         self.retry_count = retry_count
         self.retry_delay = retry_delay
+        # 마운트 접속을 여는 최소 간격(초). 워커 수와 관계없이 캐스터 전체 기준이다.
+        # 접속이 몰리면 기존 사용자까지 끊는 캐스터(nmpnt)를 위해 둔다.
+        self.connect_interval = connect_interval
+        self._pace_lock = threading.Lock()
+        self._next_connect_at = 0.0
 
         self._auth_header = protocol.build_auth_header(username, password)
         self._probe = StreamProbe(
@@ -187,6 +194,22 @@ class NtripLivenessChecker:
 
         return attempt, used
 
+    def _wait_connect_slot(self) -> None:
+        """직전 접속 시작 후 connect_interval이 지날 때까지 기다린다.
+
+        모든 워커가 같은 시계를 공유하므로 접속 시작 간격이 보장된다.
+        재시도와 버전 탐지 접속도 여기를 거친다.
+        """
+        if self.connect_interval <= 0:
+            return
+        with self._pace_lock:
+            now = time.monotonic()
+            start_at = max(now, self._next_connect_at)
+            self._next_connect_at = start_at + self.connect_interval
+        delay = start_at - now
+        if delay > 0:
+            time.sleep(delay)
+
     @staticmethod
     def _is_retryable(attempt: VersionAttempt) -> bool:
         if attempt.status != STATUS_ERROR:
@@ -200,6 +223,7 @@ class NtripLivenessChecker:
     ) -> VersionAttempt:
         """지정 버전으로 1회 접속해 판별한다."""
         sock = None
+        self._wait_connect_slot()
         try:
             sock = open_connection(self.host, self.port, self.connect_timeout)
             sock.sendall(
@@ -296,7 +320,8 @@ class NtripLivenessChecker:
             f"(모드 {self.protocol_mode.value}, 병렬 {self.max_workers}, "
             f"관측창 {self.data_timeout}s, "
             f"기준 {self._probe.min_bytes}B 이상, "
-            f"재시도 {self.retry_count}회)"
+            f"재시도 {self.retry_count}회, "
+            f"접속 간격 {self.connect_interval}s)"
         )
 
         results: Dict[str, MountResult] = {}
