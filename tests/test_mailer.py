@@ -12,8 +12,9 @@ from unittest import mock
 import liveness_main as lm
 from config_loader import CasterConfig, SmtpConfig
 from liveness_checker import MountResult
-import liveness_mailer as lm_mailer
-from liveness_mailer import LivenessMailer, build_report
+import mail_report
+from liveness_mailer import LivenessMailer
+from mail_report import build_report
 
 SMTP = SmtpConfig(user="sender@example.com", password="pw", mail_to=["to@example.com"])
 
@@ -95,7 +96,7 @@ class BuildReportTests(unittest.TestCase):
         )
         _, body = build_report([o], "t")
         self.assertIn("국토지리정보원 | 1/4 | ANSG | ANSG, BOEN, CHJU", body)
-        html = lm_mailer.build_html_report([o], "t")
+        html = mail_report.build_html_report([o], "t")
         self.assertIn("ANSG, BOEN, CHJU", html)
 
     def test_agency_notice_when_all_mounts_are_unhealthy(self):

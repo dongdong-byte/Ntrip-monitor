@@ -54,6 +54,13 @@
   python3 liveness_main.py --mail-test
     → 검사 없이 짧은 테스트 메일만 발송 (메일 설정 확인용)
 
+메일 미리보기:
+  python3 liveness_main.py --preview
+    → 검사 후 메일은 보내지 않고, 보낼 내용을 output/mail_preview.html로 저장
+      (--mail과 함께 쓰면 발송도 하고 같은 내용을 파일로도 남김)
+  python3 mail_preview.py
+    → 검사 없이 샘플 결과로 미리보기를 만들어 브라우저로 연다 (화면 수정 작업용)
+
 프로토콜 요청 변형:
   --protocol auto    → 캐스터가 실제로 답하는 버전을 1회 탐지해 고정 (기본값)
   --protocol v2      → NTRIP 2.0 정식 요청 (HTTP/1.1 + Ntrip-Version)
@@ -167,6 +174,7 @@ class Options:
     db_query: bool = False     # --db: 검사 없이 이력 DB 대화형 조회
     save_excel: bool = False   # --excel: 누적 엑셀 저장(+메일 첨부). 기본은 이력 DB만.
     attach_excel: bool = True  # --no-attachment로 끔. 엑셀을 저장할 때만 의미가 있다.
+    preview: bool = False      # --preview: 보낼 메일을 output/mail_preview.html로 저장
 
 
 @dataclass
@@ -566,6 +574,11 @@ def parse_arguments(args: list) -> Options:
             index += 1
             continue
 
+        if arg == "--preview":
+            options.preview = True
+            index += 1
+            continue
+
         if arg == "--mail-test":
             options.test_mail = True
             index += 1
@@ -666,6 +679,14 @@ def main() -> None:
         run_time = now_text()
         outcomes = run_all(casters, options)
         mail_ok = True
+        if options.preview:
+            import mail_preview
+            try:
+                path = mail_preview.write_preview(outcomes, run_time)
+                logger.info(f"메일 미리보기 저장: {path}")
+            except OSError as exc:
+                logger.error(f"메일 미리보기 저장 실패: {exc}")
+                mail_ok = False
         if options.send_mail:
             mail_ok = send_mail(
                 outcomes, config.smtp, run_time,
